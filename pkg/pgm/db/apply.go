@@ -7,7 +7,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ApplyMigration применяет миграцию
+// Применяет миграцию и сохраняет SQL для отката.
+
+// ApplyMigration applies a migration and stores its rollback SQL.
 func ApplyMigration(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -16,22 +18,12 @@ func ApplyMigration(
 	upSql string,
 	downSql string,
 ) error {
-	_, err := tx.Exec(ctx, upSql)
-	if err != nil {
+	if _, err := tx.Exec(ctx, upSql); err != nil {
 		return err
 	}
 
-	if _, err = tx.Exec(
-		ctx,
-		fmt.Sprintf(
-			`INSERT INTO %s (migration_name, created_at, down_sql) VALUES ($1, CURRENT_TIMESTAMP(3), $2);`,
-			migrationsTableNameWithSchema,
-		),
-		migrationName,
-		downSql,
-	); err != nil {
-		return err
-	}
-
-	return nil
+	query := fmt.Sprintf(`INSERT INTO %s (migration_name, created_at, down_sql)
+		VALUES ($1, CURRENT_TIMESTAMP(3), $2)`, migrationsTableNameWithSchema)
+	_, err := tx.Exec(ctx, query, migrationName, downSql)
+	return err
 }

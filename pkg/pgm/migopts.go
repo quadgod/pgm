@@ -1,9 +1,8 @@
 package pgm
 
-import (
-	"fmt"
-)
+// Определяет источник истины при расхождении миграций.
 
+// Priority determines which history takes precedence when migrations differ.
 type Priority string
 
 const (
@@ -11,6 +10,9 @@ const (
 	FS Priority = "fs"
 )
 
+// Задаёт команду мигратора.
+
+// Command identifies the requested migration operation.
 type Command string
 
 const (
@@ -19,6 +21,9 @@ const (
 	DOWN    Command = "down"
 )
 
+// Содержит параметры выполнения команды.
+
+// MigratorOptions configures a migration operation.
 type MigratorOptions struct {
 	Priority              Priority
 	Command               Command
@@ -29,6 +34,9 @@ type MigratorOptions struct {
 	ConnectionString      string
 }
 
+// Возвращает имя таблицы миграций вместе со схемой.
+
+// MigrationsTableNameWithSchema returns the schema-qualified migration table name.
 func (o *MigratorOptions) MigrationsTableNameWithSchema() string {
-	return fmt.Sprintf("%s.%s", o.MigrationsTableSchema, o.MigrationsTable)
+	return o.MigrationsTableSchema + "." + o.MigrationsTable
 }

@@ -7,7 +7,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// LockMigrationsTable блокирует изменения в таблице миграций в рамках транзакции
+// Блокирует таблицу миграций до завершения транзакции.
+
+// LockMigrationsTable locks the migration table until the transaction ends.
 func LockMigrationsTable(ctx context.Context, tx pgx.Tx, migrationsTableNameWithSchema string) error {
 	_, err := tx.Exec(ctx, fmt.Sprintf(
 		"LOCK TABLE %s IN ACCESS EXCLUSIVE MODE",

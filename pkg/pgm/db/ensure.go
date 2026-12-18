@@ -4,11 +4,12 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// EnsureMigrationsTable создает схему и таблицу миграций если они не существуют
+// Создаёт схему и таблицу миграций, если они отсутствуют.
+
+// EnsureMigrationsTable creates the schema and migration table if needed.
 func EnsureMigrationsTable(
 	ctx context.Context,
 	conn *pgxpool.Pool,
@@ -32,9 +33,5 @@ func EnsureMigrationsTable(
 		),
 	)
 
-	if err != nil && err.Error() != pgx.ErrNoRows.Error() {
-		return err
-	}
-
-	return nil
+	return err
 }

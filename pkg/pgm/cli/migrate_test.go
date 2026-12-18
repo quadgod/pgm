@@ -1,303 +1,232 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/quadgod/pgm/pkg/pgm"
 	"github.com/quadgod/pgm/pkg/pgm/db"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
-func genUpSql(table string) string {
-	return fmt.Sprintf(`
-		CREATE SCHEMA IF NOT EXISTS test;
-		CREATE TABLE test.%s (
-			"id"            SERIAL PRIMARY KEY,
-			"active"        BOOLEAN
-		);
-	`, table)
+func testOptions(t *testing.T, connStr, database string, priority pgm.Priority) *pgm.MigratorOptions {
+	t.Helper()
+	dsn, err := url.Parse(connStr)
+	require.NoError(t, err)
+	dsn.Path = "/" + database
+	flags := pgm.Flags{
+		Command:               "migrate",
+		ConnectionString:      dsn.String(),
+		Priority:              string(priority),
+		MigrationsDir:         t.TempDir(),
+		MigrationsTableSchema: "jobs",
+		MigrationsTable:       "migrations",
+	}
+	require.NoError(t, flags.Validate())
+	return new(flags.ToMigratorOptions())
 }
 
-func genDownSql(table string) string {
-	return fmt.Sprintf("DROP TABLE test.%s;", table)
+func testPool(t *testing.T, opts *pgm.MigratorOptions) *pgxpool.Pool {
+	t.Helper()
+	pool, err := db.Connect(t.Context(), opts.ConnectionString)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return pool
 }
 
-func genMigration(migrationsDir string, migrationName string, tableName string) (*pgm.Migration, error) {
-	migration, err := CreateMigrationFile(&pgm.MigratorOptions{
-		MigrationsDir: migrationsDir,
-		MigrationName: migrationName,
-	})
+func createMigration(t *testing.T, dir, name, table string) *pgm.Migration {
+	t.Helper()
+	migration, err := CreateMigrationFile(&pgm.MigratorOptions{MigrationsDir: dir, MigrationName: name})
+	require.NoError(t, err)
+	up := fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS test; CREATE TABLE test.%s (id SERIAL PRIMARY KEY);", table)
+	down := fmt.Sprintf("DROP TABLE test.%s;", table)
+	require.NoError(t, os.WriteFile(migration.Up, []byte(up), 0o600))
+	require.NoError(t, os.WriteFile(migration.Down, []byte(down), 0o600))
+	return migration
+}
 
-	if err != nil {
-		return nil, err
+func removeMigration(t *testing.T, m *pgm.Migration) {
+	t.Helper()
+	require.NoError(t, os.Remove(m.Up))
+	require.NoError(t, os.Remove(m.Down))
+}
+
+func checkTables(t *testing.T, pool *pgxpool.Pool, schema string, names ...string) {
+	t.Helper()
+	tables, err := db.Tables(t.Context(), pool, schema)
+	require.NoError(t, err)
+	require.Len(t, tables, len(names))
+	for i, name := range names {
+		require.Equal(t, db.TableInfo{TableSchema: schema, TableName: name}, tables[i])
 	}
+}
 
-	upSql := genUpSql(tableName)
-	if err = os.WriteFile(migration.Up, []byte(upSql), 0755); err != nil {
-		return nil, err
+func checkMigrate(t *testing.T, opts *pgm.MigratorOptions, expected ...pgm.MigrationResult) {
+	t.Helper()
+	results, err := Migrate(t.Context(), opts)
+	require.NoError(t, err)
+	require.NotNil(t, results)
+	require.Len(t, results, len(expected))
+	for i, result := range results {
+		require.Equal(t, expected[i], result)
 	}
+}
 
-	downSql := genDownSql(tableName)
-	if err = os.WriteFile(migration.Down, []byte(downSql), 0755); err != nil {
-		return nil, err
-	}
+func applied(m *pgm.Migration) pgm.MigrationResult {
+	return pgm.MigrationResult{MigrationName: m.Name, Status: pgm.APPLIED}
+}
 
-	return migration, nil
+func reverted(m *pgm.Migration) pgm.MigrationResult {
+	return pgm.MigrationResult{MigrationName: m.Name, Status: pgm.REVERTED}
 }
 
 func Test_Migrate(t *testing.T) {
 	ctx := t.Context()
-
-	postgresContainer, err := postgres.Run(ctx,
-		"postgres:19.0",
+	container, err := postgres.Run(ctx, "postgres:19.0",
 		postgres.WithDatabase("test_db"),
 		postgres.WithUsername("user"),
 		postgres.WithPassword("password"),
 		postgres.BasicWaitStrategies(),
 	)
-	testcontainers.CleanupContainer(t, postgresContainer)
-	if err != nil {
-		t.Fatalf("failed to start container: %s", err)
-	}
-
-	connStr, err := postgresContainer.ConnectionString(ctx, "sslmode=disable")
-
-	if err != nil {
-		t.Fatalf("unable to build connection string: %v", err)
-	}
+	testcontainers.CleanupContainer(t, container)
+	require.NoError(t, err)
+	connStr, err := container.ConnectionString(ctx, "sslmode=disable")
+	require.NoError(t, err)
 
 	t.Run("create a missing database and roll back the last migration", func(t *testing.T) {
-		ctx := t.Context()
-		dsn, err := url.Parse(connStr)
+		opts := testOptions(t, connStr, "pgm-new-db", pgm.DB)
+		opts.MigrationsTableSchema = "public"
+		m := createMigration(t, opts.MigrationsDir, "initial", "example")
+		checkMigrate(t, opts, applied(m))
+		result, err := Down(t.Context(), opts)
 		require.NoError(t, err)
-		dsn.Path = "/pgm-new-db"
-		opts := &pgm.MigratorOptions{
-			ConnectionString:      dsn.String(),
-			Priority:              pgm.DB,
-			MigrationsDir:         t.TempDir(),
-			MigrationsTableSchema: "public",
-			MigrationsTable:       "migrations",
-		}
-		migration, err := genMigration(opts.MigrationsDir, "initial", "example")
-		require.NoError(t, err)
-		applied, err := Migrate(ctx, opts)
-		require.NoError(t, err)
-		require.Len(t, applied, 1)
-
-		reverted, err := Down(ctx, opts)
-		require.NoError(t, err)
-		require.Equal(t, &pgm.MigrationResult{MigrationName: migration.Name, Status: pgm.REVERTED}, reverted)
-		pool, err := db.Connect(ctx, opts.ConnectionString)
-		require.NoError(t, err)
-		defer pool.Close()
-		tables, err := db.Tables(ctx, pool, "test")
-		require.NoError(t, err)
-		require.Empty(t, tables)
-
-		_, err = Down(ctx, opts)
+		require.Equal(t, reverted(m), *result)
+		checkTables(t, testPool(t, opts), "test")
+		_, err = Down(t.Context(), opts)
 		require.EqualError(t, err, "migrations not found")
 	})
 
 	t.Run("rollback on SQL error and reset from an empty directory", func(t *testing.T) {
-		ctx := t.Context()
-		flags := pgm.Flags{
-			Command:               "migrate",
-			ConnectionString:      connStr,
-			Priority:              "db",
-			MigrationsDir:         t.TempDir(),
-			MigrationsTableSchema: "rollback_test",
-			MigrationsTable:       "migrations",
-		}
-		require.NoError(t, flags.Validate())
-		opts := flags.ToMigratorOptions()
-		first, err := genMigration(opts.MigrationsDir, "first", "example")
-		require.NoError(t, err)
-		second, err := genMigration(opts.MigrationsDir, "second", "example")
-		require.NoError(t, err)
-		_, err = Migrate(ctx, &opts)
-		require.ErrorContains(t, err, "42P07") // duplicate_table
+		opts := testOptions(t, connStr, "rollback_test", pgm.DB)
+		first := createMigration(t, opts.MigrationsDir, "first", "example")
+		second := createMigration(t, opts.MigrationsDir, "second", "example")
+		results, err := Migrate(t.Context(), opts)
+		require.ErrorContains(t, err, "42P07")
+		require.Nil(t, results)
+		pool := testPool(t, opts)
+		checkTables(t, pool, "test")
 
-		pool, err := db.Connect(ctx, connStr)
-		require.NoError(t, err)
-		defer pool.Close()
-		tables, err := db.Tables(ctx, pool, "test")
-		require.NoError(t, err)
-		require.Empty(t, tables)
-
-		require.NoError(t, os.Remove(second.Up))
-		require.NoError(t, os.Remove(second.Down))
-		applied, err := Migrate(ctx, &opts)
-		require.NoError(t, err)
-		require.Equal(t, []pgm.MigrationResult{{MigrationName: first.Name, Status: pgm.APPLIED}}, applied)
-
+		removeMigration(t, second)
+		checkMigrate(t, opts, applied(first))
 		opts.MigrationsDir = t.TempDir()
-		_, err = genMigration(opts.MigrationsDir, "different", "other")
-		require.NoError(t, err)
-		_, err = Migrate(ctx, &opts)
+		createMigration(t, opts.MigrationsDir, "different", "other")
+		_, err = Migrate(t.Context(), opts)
 		require.ErrorContains(t, err, "migrations are not the same")
-
+		checkTables(t, pool, "test", "example")
 		opts.MigrationsDir = t.TempDir()
 		opts.Priority = pgm.FS
-		reverted, err := Migrate(ctx, &opts)
+		checkMigrate(t, opts, reverted(first))
+		checkMigrate(t, opts)
+		checkTables(t, pool, "test")
+	})
+
+	t.Run("db keeps extra history and down reverts only the latest stored migration", func(t *testing.T) {
+		opts := testOptions(t, connStr, "history_test", pgm.DB)
+		first := createMigration(t, opts.MigrationsDir, "first", "older")
+		second := createMigration(t, opts.MigrationsDir, "second", "newer")
+		checkMigrate(t, opts, applied(first), applied(second))
+		removeMigration(t, second)
+		checkMigrate(t, opts)
+		opts.MigrationsDir = t.TempDir()
+		checkMigrate(t, opts)
+		for _, m := range []*pgm.Migration{second, first} {
+			result, err := Down(t.Context(), opts)
+			require.NoError(t, err)
+			require.Equal(t, reverted(m), *result)
+		}
+	})
+
+	t.Run("failed replacement restores reverted migrations", func(t *testing.T) {
+		opts := testOptions(t, connStr, "replace_test", pgm.FS)
+		original := createMigration(t, opts.MigrationsDir, "original", "original")
+		checkMigrate(t, opts, applied(original))
+		opts.MigrationsDir = t.TempDir()
+		replacement := createMigration(t, opts.MigrationsDir, "replacement", "replacement")
+		require.NoError(t, os.WriteFile(replacement.Up, []byte("SELECT 1/0;"), 0o600))
+		results, err := Migrate(t.Context(), opts)
+		require.ErrorContains(t, err, "22012")
+		require.Nil(t, results)
+		result, err := Down(t.Context(), opts)
 		require.NoError(t, err)
-		require.Equal(t, []pgm.MigrationResult{{MigrationName: first.Name, Status: pgm.REVERTED}}, reverted)
-		reverted, err = Migrate(ctx, &opts)
+		require.Equal(t, reverted(original), *result)
+	})
+
+	t.Run("failed rollback keeps the entire history", func(t *testing.T) {
+		opts := testOptions(t, connStr, "failed_down", pgm.FS)
+		first := createMigration(t, opts.MigrationsDir, "first", "older")
+		second := createMigration(t, opts.MigrationsDir, "second", "newer")
+		require.NoError(t, os.WriteFile(first.Down, []byte("SELECT 1/0;"), 0o600))
+		checkMigrate(t, opts, applied(first), applied(second))
+
+		opts.MigrationsDir = t.TempDir()
+		results, err := Migrate(t.Context(), opts)
+		require.ErrorContains(t, err, "22012")
+		require.Nil(t, results)
+		pool := testPool(t, opts)
+		checkTables(t, pool, "test", "newer", "older")
+		result, err := Down(t.Context(), opts)
 		require.NoError(t, err)
-		require.Empty(t, reverted)
+		require.Equal(t, reverted(second), *result)
+		result, err = Down(t.Context(), opts)
+		require.ErrorContains(t, err, "22012")
+		require.Nil(t, result)
+		checkTables(t, pool, "test", "older")
 	})
 
 	t.Run("should apply 2 migrations", func(t *testing.T) {
-		opts := new(pgm.MigratorOptions)
-		opts.ConnectionString = connStr
-		opts.Command = pgm.MIGRATE
-		opts.Priority = pgm.DB
-		opts.MigrationsTableSchema = "detmir_jobs"
-		opts.MigrationsTable = "migrations"
-		opts.MigrationsDir = t.TempDir()
-
-		_, err := genMigration(opts.MigrationsDir, "first_migration", "table1")
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		_, err = genMigration(opts.MigrationsDir, "second_migration", "table2")
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		appliedMigrations1, err := Migrate(ctx, opts)
-		assert.Nil(t, err)
-		assert.Len(t, appliedMigrations1, 2)
-		assert.Contains(t, appliedMigrations1[0].MigrationName, "first_migration")
-		assert.Equal(t, pgm.APPLIED, appliedMigrations1[0].Status)
-		assert.Contains(t, appliedMigrations1[1].MigrationName, "second_migration")
-		assert.Equal(t, pgm.APPLIED, appliedMigrations1[1].Status)
-
-		appliedMigrations2, err := Migrate(ctx, opts)
-		if !assert.Nil(t, err) {
-			t.FailNow()
-		}
-		assert.Len(t, appliedMigrations2, 0)
-
-		pool, err := db.Connect(ctx, connStr)
-		if !assert.Nil(t, err) {
-			t.FailNow()
-		}
-		defer pool.Close()
-
-		migrationSchemaTables, err := db.Tables(ctx, pool, opts.MigrationsTableSchema)
-		if !assert.Nil(t, err) {
-			t.FailNow()
-		}
-
-		assert.Len(t, migrationSchemaTables, 1)
-		assert.Equal(t, opts.MigrationsTableSchema, migrationSchemaTables[0].TableSchema)
-		assert.Equal(t, opts.MigrationsTable, migrationSchemaTables[0].TableName)
-
-		testSchemaTables, err := db.Tables(ctx, pool, "test")
-		if assert.Nil(t, err) {
-			assert.Len(t, testSchemaTables, 2)
-			assert.Equal(t, "table1", testSchemaTables[0].TableName)
-			assert.Equal(t, "table2", testSchemaTables[1].TableName)
-		}
-
-		err = db.ResetForTests(ctx, pool, opts.MigrationsTableNameWithSchema())
-		if assert.Nil(t, err) {
-			testSchemaTablesAfterReset, err := db.Tables(ctx, pool, "test")
-			if assert.Nil(t, err) {
-				assert.Len(t, testSchemaTablesAfterReset, 0)
-			}
-		}
+		opts := testOptions(t, connStr, "test_db", pgm.DB)
+		first := createMigration(t, opts.MigrationsDir, "first", "table1")
+		second := createMigration(t, opts.MigrationsDir, "second", "table2")
+		checkMigrate(t, opts, applied(first), applied(second))
+		checkMigrate(t, opts)
+		pool := testPool(t, opts)
+		checkTables(t, pool, opts.MigrationsTableSchema, opts.MigrationsTable)
+		checkTables(t, pool, "test", "table1", "table2")
+		require.NoError(t, db.ResetForTests(t.Context(), pool, opts.MigrationsTableNameWithSchema()))
+		checkTables(t, pool, "test")
 	})
 
 	t.Run("should test fs priority", func(t *testing.T) {
-		opts := new(pgm.MigratorOptions)
-		opts.ConnectionString = connStr
-		opts.Command = pgm.MIGRATE
-		opts.Priority = pgm.FS
-		opts.MigrationsTableSchema = "detmir_jobs"
-		opts.MigrationsTable = "migrations"
-		opts.MigrationsDir = t.TempDir()
+		opts := testOptions(t, connStr, "fs_test", pgm.FS)
+		first := createMigration(t, opts.MigrationsDir, "first", "table1")
+		second := createMigration(t, opts.MigrationsDir, "second", "table2")
+		third := createMigration(t, opts.MigrationsDir, "third", "table3")
+		checkMigrate(t, opts, applied(first), applied(second), applied(third))
 
-		_, err := genMigration(opts.MigrationsDir, "first_migration", "table1")
-		if !assert.Nil(t, err) {
-			t.FailNow()
-		}
+		// Заменяем две последние миграции одной новой.
+		// Replace the last two migrations with a new one.
+		removeMigration(t, second)
+		removeMigration(t, third)
+		fourth := createMigration(t, opts.MigrationsDir, "fourth", "table4")
+		checkMigrate(t, opts, reverted(third), reverted(second), applied(fourth))
+		pool := testPool(t, opts)
+		checkTables(t, pool, "test", "table1", "table4")
 
-		migration2, err := genMigration(opts.MigrationsDir, "second_migration", "table2")
-		if !assert.Nil(t, err) {
-			t.FailNow()
-		}
-
-		migration3, err := genMigration(opts.MigrationsDir, "third_migration", "table3")
-		if !assert.Nil(t, err) {
-			t.FailNow()
-		}
-
-		appliedMigrations1, err := Migrate(ctx, opts)
-		if !assert.Nil(t, err) {
-			t.FailNow()
-		}
-		assert.Len(t, appliedMigrations1, 3)
-
-		assert.Contains(t, appliedMigrations1[0].MigrationName, "first_migration")
-		assert.Equal(t, pgm.APPLIED, appliedMigrations1[0].Status)
-
-		assert.Contains(t, appliedMigrations1[1].MigrationName, "second_migration")
-		assert.Equal(t, pgm.APPLIED, appliedMigrations1[1].Status)
-
-		assert.Contains(t, appliedMigrations1[2].MigrationName, "third_migration")
-		assert.Equal(t, pgm.APPLIED, appliedMigrations1[2].Status)
-
-		// Удалим 2 и 3 миграцию
-		removeErr := errors.Join(
-			os.Remove(migration2.Up),
-			os.Remove(migration2.Down),
-			os.Remove(migration3.Up),
-			os.Remove(migration3.Down),
-		)
-
-		if !assert.Nil(t, removeErr) {
-			t.FailNow()
-		}
-
-		// Создадим 4ю миграцю
-		_, err = genMigration(opts.MigrationsDir, "fourth_migration", "table4")
-		if !assert.Nil(t, err) {
-			t.FailNow()
-		}
-
-		secondResults, err := Migrate(ctx, opts)
-		if !assert.Nil(t, err) {
-			t.FailNow()
-		}
-		assert.Len(t, secondResults, 3)
-		assert.Contains(t, secondResults[0].MigrationName, "third")
-		assert.Equal(t, pgm.REVERTED, secondResults[0].Status)
-		assert.Contains(t, secondResults[1].MigrationName, "second")
-		assert.Equal(t, pgm.REVERTED, secondResults[1].Status)
-		assert.Contains(t, secondResults[2].MigrationName, "fourth")
-		assert.Equal(t, pgm.APPLIED, secondResults[2].Status)
-
-		pool, err := db.Connect(ctx, connStr)
-		if !assert.Nil(t, err) {
-			t.FailNow()
-		}
-		defer pool.Close()
-
-		err = db.ResetForTests(ctx, pool, opts.MigrationsTableNameWithSchema())
-		if assert.Nil(t, err) {
-			testSchemaTablesAfterReset, err := db.Tables(ctx, pool, "test")
-			if assert.Nil(t, err) {
-				assert.Len(t, testSchemaTablesAfterReset, 0)
+		err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+			names := []string{first.Name, fourth.Name}
+			results, err := db.RevertMigrations(t.Context(), tx, opts.MigrationsTableNameWithSchema(), names)
+			if err == nil {
+				require.Equal(t, []pgm.MigrationResult{reverted(fourth), reverted(first)}, results)
 			}
-		}
+			return err
+		})
+		require.NoError(t, err)
+		checkTables(t, pool, "test")
 	})
 }

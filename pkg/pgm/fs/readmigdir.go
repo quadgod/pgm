@@ -13,7 +13,8 @@ import (
 
 var migrationFilename = regexp.MustCompile(`^[a-zA-Z0-9_.]+$`)
 
-// group объединяет отсортированные SQL-файлы в пары up и down.
+// Объединяет отсортированные SQL-файлы в пары up и down.
+// group pairs sorted up and down SQL files.
 func group(sortedFiles []string, migDir string) ([]pgm.Migration, error) {
 	migrations := make([]pgm.Migration, 0, len(sortedFiles)/2)
 
@@ -41,7 +42,9 @@ func group(sortedFiles []string, migDir string) ([]pgm.Migration, error) {
 	return migrations, nil
 }
 
-// ReadMigrationsDir читает список миграций из директории
+// Читает пары файлов миграций в порядке имён.
+
+// ReadMigrationsDir reads migration file pairs in name order.
 func ReadMigrationsDir(migDir string) ([]pgm.Migration, error) {
 	dirEntries, err := os.ReadDir(migDir)
 	if os.IsNotExist(err) {
@@ -69,5 +72,6 @@ func ReadMigrationsDir(migDir string) ([]pgm.Migration, error) {
 	}
 
 	// os.ReadDir уже сортирует записи по имени.
+	// os.ReadDir already sorts entries by name.
 	return group(fNames, migDir)
 }

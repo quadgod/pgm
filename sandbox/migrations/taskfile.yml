@@ -1,35 +1,67 @@
 version: "3"
 
+vars:
+  COMPOSE: 'docker compose -f "{{.TASKFILE_DIR}}/compose.yml"'
+  PGM: 'go run "{{.TASKFILE_DIR}}/../../cmd/pgm" --migrationsDir="{{.TASKFILE_DIR}}"'
+
 tasks:
+  demo:
+    # Показывает автоматический откат при добавлении миграции в середину истории.
+    # Здесь намеренно меняются файлы копии в /tmp; каталог песочницы не меняется.
+    desc: Demonstrate automatic rollback with --priority=fs in a disposable database
+    silent: true
+    cmds:
+      - 'bash "{{.TASKFILE_DIR}}/demo.sh"'
   pgstart:
     cmds:
-      - docker compose -f ./sandbox/migrations/compose.yml up -d
+      - '{{.COMPOSE}} up -d --wait'
   pgstop:
     cmds:
-      - docker compose -f ./sandbox/migrations/compose.yml down
+      - '{{.COMPOSE}} down'
+  status:
+    # Показывает таблицы и историю миграций в базе песочницы.
+    desc: Show sandbox tables and applied migrations
+    silent: true
+    cmds:
+      - |
+        {{.COMPOSE}} exec -T postgres psql -X -v ON_ERROR_STOP=1 -U sandbox -d test <<'SQL'
+        \dt public.*
+        SELECT to_regclass('public.migrations') IS NOT NULL AS has_history \gset
+        \if :has_history
+        SELECT migration_name, created_at FROM public.migrations ORDER BY migration_name;
+        \endif
+        SQL
   create:
-    deps:
-      - task: :pgm:build
+    # Создаёт новую миграцию. Пример: добавление срока выполнения задачи.
     summary: |
-      Создает новую миграцию.
+      Create a new migration.
 
-      Пример вызова:
+      Example:
       ```shell
-      task migsbox:create -- "название_миграции"
+      task migsbox:create -- "add_task_due_date"
       ```
     cmds:
-      - "{{.TASKFILE_DIR}}/../../bin/pgm/pgm --command=create --migrationsDir=./sandbox/migrations --migrationName={{.CLI_ARGS}}"
+      - '{{.PGM}} --command=create --migrationName={{.CLI_ARGS | shellQuote}}'
   migrate:
-    deps:
-      - task: :pgm:build
+    # Синхронизирует базу данных с миграциями из sandbox/migrations.
     summary: |
-      Применяет все миграции из директории sandbox/migrations к базе данных.
+      Synchronize the database with the migrations in sandbox/migrations.
     cmds:
-      - "{{.TASKFILE_DIR}}/../../bin/pgm/pgm --command=migrate --migrationsDir={{.TASKFILE_DIR}} --migrationsTableSchema=public --migrationsTable=migrations --connectionString=postgres://sandbox:sandbox@localhost:5432/test"
+      - task: run
+        vars: {COMMAND: migrate}
   down:
-    deps:
-      - task: :pgm:build
+    # Откатывает последнюю применённую миграцию.
     summary: |
-      Откатывает все миграции из директории sandbox/migrations к базе данных.
+      Roll back the last applied migration.
     cmds:
-      - "{{.TASKFILE_DIR}}/../../bin/pgm/pgm --command=down --migrationsDir={{.TASKFILE_DIR}} --migrationsTableSchema=public --migrationsTable=migrations --connectionString=postgres://sandbox:sandbox@localhost:5432/test"
+      - task: run
+        vars: {COMMAND: down}
+  run:
+    internal: true
+    vars:
+      ADDRESS:
+        sh: '{{.COMPOSE}} port postgres 5432'
+    cmds:
+      - >-
+        {{.PGM}} --command={{.COMMAND}} --migrationsTableSchema=public
+        --connectionString="postgres://sandbox:sandbox@{{.ADDRESS}}/test"

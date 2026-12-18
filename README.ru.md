@@ -87,7 +87,7 @@ go install github.com/quadgod/pgm/cmd/pgm@latest
 
 ## Состав репозитория
 
-- [pgm](./cmd/pgm/README.md) - утилита для миграции postgres
+- [pgm](./cmd/pgm/README.ru.md) — утилита для миграций PostgreSQL
 
 ## Команды
 
@@ -123,27 +123,46 @@ task pgm:build          # Собирает pgm для всех платформ
 
 #### Команды для sandbox миграций
 
+Песочница доступна на `127.0.0.1:55432` (база `test`, пользователь и пароль `sandbox`).
+Три миграции создают таблицы `users` (пользователи), `projects` (проекты пользователей)
+и `tasks` (задачи проектов). Выполните команды из корня репозитория:
+
 ```bash
-# Из корня проекта
-task migsbox:pgstart    # Запускает PostgreSQL в Docker для sandbox
-task migsbox:pgstop     # Останавливает PostgreSQL в Docker
-task migsbox:create -- "название_миграции"  # Создает новую миграцию
-task migsbox:migrate    # Применяет все миграции
-task migsbox:down       # Откатывает последнюю миграцию
+task migsbox:demo       # Автоматический откат и повторный накат в отдельной БД
+task migsbox:pgstart    # Дождаться готовности PostgreSQL
+task migsbox:migrate    # Применить все недостающие миграции
+task migsbox:status     # Показать таблицы и историю миграций
+task migsbox:down       # Удалить tasks
+task migsbox:status
+task migsbox:down       # Удалить projects
+task migsbox:down       # Удалить users
+task migsbox:status     # Осталась только пустая таблица migrations
+task migsbox:migrate    # Заново создать все три таблицы
+task migsbox:pgstop     # Остановить PostgreSQL, сохранив каталог данных
 ```
+
+Каждый `down` удаляет одну таблицу **вместе с данными**. Повторный `migrate` создаёт
+недостающие таблицы без восстановления строк. Если все миграции уже применены,
+`migrate` оставляет схему без изменений.
 
 #### Запуск команд из текущей директории
 
 Если вы находитесь внутри директории с taskfile (например, в `sandbox/migrations/`), вы можете запускать команды без префикса:
 
 ```bash
-# Находясь в sandbox/migrations/
 cd sandbox/migrations/
-task create -- "название_миграции"  # Создает миграцию
-task migrate                        # Применяет миграции
-task down                           # Откатывает миграцию
-task pgstart                        # Запускает PostgreSQL
+task pgstart
+task migrate
+task status
+task down
+task pgstop
 ```
+
+`task migsbox:demo` не меняет файлы и данные основной песочницы. Он создаёт отдельную
+временную базу с исходными тремя миграциями, добавляет `create_user_profiles` между
+`users` и `projects` и запускает `pgm --priority=fs`. В консоль печатаются команды,
+SQL-операции PostgreSQL (`DROP TABLE` и `CREATE TABLE`) и состояние таблиц и истории
+до и после. После завершения временная база и файлы удаляются.
 
 #### Ссылки на команды корневого taskfile
 
@@ -168,9 +187,11 @@ deps:
 **Команды sandbox (префикс `migsbox:`):**
 - `task migsbox:pgstart` - запуск PostgreSQL в Docker
 - `task migsbox:pgstop` - остановка PostgreSQL в Docker
-- `task migsbox:create -- "название"` - создание новой миграции
+- `task migsbox:create -- "add_task_due_date"` — создание новой миграции
 - `task migsbox:migrate` - применение всех миграций
+- `task migsbox:status` — просмотр таблиц и истории миграций
 - `task migsbox:down` - откат последней миграции
+- `task migsbox:demo` — демонстрация автоматического отката в режиме `fs`
 
 ### Дополнительная информация
 
@@ -207,7 +228,7 @@ go install github.com/quadgod/pgm/cmd/pgm@latest
 |----------|--------------|--------------|----------|
 | `--command` | Да | - | Команда для выполнения: `create`, `migrate` или `down` |
 | `--migrationsDir` | Да | - | Путь к директории с файлами миграций |
-| `--migrationName` | Для `create` | - | Имя миграции (только буквы, цифры и `_`) |
+| `--migrationName` | Для `create` | - | Имя миграции (только латинские буквы `A–Z`, `a–z`, цифры `0–9` и `_`) |
 | `--migrationsTableSchema` | Для `migrate`/`down` | - | Имя схемы для таблицы миграций |
 | `--migrationsTable` | Для `migrate`/`down` | `migrations` | Имя таблицы миграций |
 | `--connectionString` | Для `migrate`/`down` | Переменная `PG_CONNECTION_STRING` | Строка подключения к PostgreSQL |
@@ -332,7 +353,7 @@ vars:
   MIGRATIONS_SCHEMA: "public"
   MIGRATIONS_TABLE: "migrations"
   DB_DSN:
-    sh: 'echo "${DB_DSN:-postgres://sandbox:sandbox@localhost:5432/sandbox}"'
+    sh: 'echo "${DB_DSN:-postgres://sandbox:sandbox@127.0.0.1:55432/test}"'
   GOLANGCI_LINT_PKG: "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
   GOLANGCI_LINT_VER: "v2.16.0"
   GOLANGCI_LINT_BIN: "{{.BIN_DIR}}/golangci-lint{{.EXE}}"

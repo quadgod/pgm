@@ -6,6 +6,11 @@ import (
 	"regexp"
 )
 
+var validName = regexp.MustCompile(`^[a-zA-Z0-9_]+$`)
+
+// Содержит значения аргументов командной строки.
+
+// Flags holds the command-line arguments.
 type Flags struct {
 	Priority              string
 	Command               string
@@ -16,6 +21,9 @@ type Flags struct {
 	ConnectionString      string
 }
 
+// Преобразует аргументы в параметры мигратора.
+
+// ToMigratorOptions converts CLI flags into migration options.
 func (f *Flags) ToMigratorOptions() MigratorOptions {
 	return MigratorOptions{
 		Priority:              Priority(f.Priority),
@@ -28,33 +36,31 @@ func (f *Flags) ToMigratorOptions() MigratorOptions {
 	}
 }
 
+// Проверяет обязательные аргументы выбранной команды.
+
+// Validate checks the arguments required by the selected command.
 func (f *Flags) Validate() error {
 	if f.MigrationsDir == "" {
 		return errors.New("migrations dir is required")
 	}
 
-	cmd := Command(f.Command)
 	priority := Priority(f.Priority)
-
-	switch priority {
-	case DB, FS:
-		break
-	default:
+	if priority != DB && priority != FS {
 		return fmt.Errorf("invalid priority. valid values \"%s\" or \"%s\"", DB, FS)
 	}
 
-	switch cmd {
+	switch Command(f.Command) {
 	case CREATE:
-		if match, err := regexp.MatchString(`^[a-zA-Z0-9_]+$`, f.MigrationName); err == nil && !match {
-			return fmt.Errorf("migration name might contain only letters, numbers and \"_\" symbol")
+		if !validName.MatchString(f.MigrationName) {
+			return errors.New(`migration name might contain only letters, numbers and "_" symbol`)
 		}
 	case DOWN, MIGRATE:
-		if match, err := regexp.MatchString(`^[a-zA-Z0-9_]+$`, f.MigrationsTableSchema); err == nil && !match {
-			return fmt.Errorf("migrations table schema might contain only letters, numbers and \"_\" symbol")
+		if !validName.MatchString(f.MigrationsTableSchema) {
+			return errors.New(`migrations table schema might contain only letters, numbers and "_" symbol`)
 		}
 
-		if match, err := regexp.MatchString(`^[a-zA-Z0-9_]+$`, f.MigrationsTable); err == nil && !match {
-			return fmt.Errorf("migrations table might contain only letters, numbers and \"_\" symbol")
+		if !validName.MatchString(f.MigrationsTable) {
+			return errors.New(`migrations table might contain only letters, numbers and "_" symbol`)
 		}
 
 		if f.ConnectionString == "" {

@@ -2,9 +2,9 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/quadgod/pgm/pkg/pgm"
@@ -12,208 +12,84 @@ import (
 	"github.com/quadgod/pgm/pkg/pgm/fs"
 )
 
-func applyWithDBPriority(
-	ctx context.Context,
-	tx pgx.Tx,
-	migTbl string,
-	fsMigrations []pgm.Migration,
-	dbMigrations []pgm.Migration,
-) ([]pgm.MigrationResult, error) {
-	appliedMigrations := make([]pgm.MigrationResult, 0)
+// Применяет миграции с учётом выбранного приоритета.
 
-	for i, fsMigration := range fsMigrations {
-		isSameDbMigrationExist := len(dbMigrations) > 0 && len(dbMigrations) > i
-
-		// Если миграция в базе существует и она аналогична миграции
-		// из файловой системы, то переходим к следующей миграции.
-		if isSameDbMigrationExist && dbMigrations[i].Name == fsMigration.Name {
-			continue
-		}
-
-		// Если миграция в базе не идентична миграции
-		// в файловой системе, то возвращаем ошибку.
-		if isSameDbMigrationExist && dbMigrations[i].Name != fsMigration.Name {
-			return nil, fmt.Errorf(
-				"migrations are not the same in file system and db. %s != %s",
-				dbMigrations[i].Name,
-				fsMigration.Name,
-			)
-		}
-
-		if !isSameDbMigrationExist {
-			upSqlBytes, err := os.ReadFile(fsMigration.Up)
-			if err != nil {
-				return nil, err
-			}
-
-			downSqlBytes, err := os.ReadFile(fsMigration.Down)
-			if err != nil {
-				return nil, err
-			}
-
-			err = db.ApplyMigration(
-				ctx,
-				tx,
-				fsMigration.Name,
-				migTbl,
-				string(upSqlBytes),
-				string(downSqlBytes),
-			)
-
-			if err != nil {
-				return nil, err
-			}
-
-			appliedMigrations = append(appliedMigrations, pgm.MigrationResult{
-				MigrationName: fsMigration.Name,
-				Status:        pgm.APPLIED,
-			})
-		}
+// Migrate reconciles migration files and database history in one transaction.
+func Migrate(ctx context.Context, opts *pgm.MigratorOptions) ([]pgm.MigrationResult, error) {
+	files, err := fs.ReadMigrationsDir(opts.MigrationsDir)
+	if err != nil {
+		return nil, err
 	}
 
-	return appliedMigrations, nil
-}
-
-func applyWithFSPriority(
-	ctx context.Context,
-	tx pgx.Tx,
-	migTbl string,
-	fsMigrations []pgm.Migration,
-	dbMigrations []pgm.Migration,
-) ([]pgm.MigrationResult, error) {
 	results := make([]pgm.MigrationResult, 0)
-
-	if len(fsMigrations) == 0 {
-		revertedNames, err := db.Reset(ctx, tx, migTbl)
-		if err != nil {
-			return nil, err
-		}
-
-		for _, name := range revertedNames {
-			results = append(results, pgm.MigrationResult{
-				MigrationName: name,
-				Status:        pgm.REVERTED,
-			})
-		}
-
-		return results, nil
-	}
-
-	for i, dbMigration := range dbMigrations {
-		isFSMigrationSameIndexExist := len(fsMigrations) > 0 && len(fsMigrations) > i
-
-		// Если миграция в базе существует и она аналогична миграции
-		// из файловой системы, то переходим к следующей миграции.
-		if isFSMigrationSameIndexExist && fsMigrations[i].Name == dbMigration.Name {
-			continue
-		}
-
-		// Если миграция в базе не идентична миграции
-		// в файловой системе, то откатываем до состояния идентичности.
-		if (isFSMigrationSameIndexExist && fsMigrations[i].Name != dbMigration.Name) || !isFSMigrationSameIndexExist {
-			migNamesToRevert := make([]string, 0)
-			for _, dbMig := range dbMigrations[i:] {
-				migNamesToRevert = append(migNamesToRevert, dbMig.Name)
-			}
-			revertResults, err := db.RevertMigrations(ctx, tx, migTbl, migNamesToRevert)
+	err = withMigrationTx(ctx, opts, func(tx pgx.Tx, table string) error {
+		if opts.Priority == pgm.FS && len(files) == 0 {
+			names, err := db.Reset(ctx, tx, table)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			results = append(results, revertResults...)
-			break
+			for _, name := range names {
+				results = append(results, pgm.MigrationResult{MigrationName: name, Status: pgm.REVERTED})
+			}
+			return nil
 		}
-	}
 
-	dbMigrationsAfterRevert, err := db.GetMigrations(ctx, tx, migTbl)
+		history, err := db.GetMigrations(ctx, tx, table)
+		if err != nil {
+			return err
+		}
+		revert, apply, err := planMigrations(opts.Priority, history, files)
+		if err != nil {
+			return err
+		}
+		for _, migration := range slices.Backward(revert) {
+			result, err := db.RevertApplied(ctx, tx, table, migration)
+			if err != nil {
+				return err
+			}
+			results = append(results, *result)
+		}
+		for _, migration := range apply {
+			if err := applyFile(ctx, tx, table, migration); err != nil {
+				return err
+			}
+			results = append(results, pgm.MigrationResult{MigrationName: migration.Name, Status: pgm.APPLIED})
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	appliedMigrations, err := applyWithDBPriority(ctx, tx, migTbl, fsMigrations, dbMigrationsAfterRevert)
-	if err != nil {
-		return nil, err
-	}
-
-	results = append(results, appliedMigrations...)
-
 	return results, nil
 }
 
-func Migrate(ctx context.Context, opts *pgm.MigratorOptions) ([]pgm.MigrationResult, error) {
-	fsMigrations, err := fs.ReadMigrationsDir(opts.MigrationsDir)
-	if err != nil {
-		return nil, err
+func planMigrations(priority pgm.Priority, history, files []pgm.Migration) (revert, apply []pgm.Migration, err error) {
+	i := 0
+	for i < min(len(history), len(files)) && history[i].Name == files[i].Name {
+		i++
 	}
 
-	pool, err := db.Connect(ctx, opts.ConnectionString)
-	if err != nil {
-		return nil, err
-	}
-	defer pool.Close()
-
-	err = db.EnsureMigrationsTable(ctx, pool, opts.MigrationsTableSchema, opts.MigrationsTable)
-	if err != nil {
-		return nil, err
-	}
-
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		rollbackErr := tx.Rollback(ctx)
-		if !errors.Is(rollbackErr, pgx.ErrTxClosed) {
-			err = errors.Join(err, rollbackErr)
-		}
-	}()
-
-	err = db.LockMigrationsTable(ctx, tx, opts.MigrationsTableNameWithSchema())
-	if err != nil {
-		return nil, fmt.Errorf("lock migrations table error: %w", err)
-	}
-
-	dbMigrations, err := db.GetMigrations(ctx, tx, opts.MigrationsTableNameWithSchema())
-	if err != nil {
-		return nil, err
-	}
-
-	switch opts.Priority {
+	switch priority {
 	case pgm.DB:
-		result, err := applyWithDBPriority(
-			ctx,
-			tx,
-			opts.MigrationsTableNameWithSchema(),
-			fsMigrations,
-			dbMigrations,
-		)
-		if err != nil {
-			return nil, err
+		if i < len(history) && i < len(files) {
+			return nil, nil, fmt.Errorf("migrations are not the same in file system and db. %s != %s", history[i].Name, files[i].Name)
 		}
-
-		if err = tx.Commit(ctx); err != nil {
-			return nil, err
-		}
-
-		return result, nil
+		return nil, files[i:], nil
 	case pgm.FS:
-		result, err := applyWithFSPriority(
-			ctx,
-			tx,
-			opts.MigrationsTableNameWithSchema(),
-			fsMigrations,
-			dbMigrations,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		if err = tx.Commit(ctx); err != nil {
-			return nil, err
-		}
-
-		return result, nil
+		return history[i:], files[i:], nil
 	default:
-		err = fmt.Errorf("unknown priority %s", opts.Priority)
-		return nil, err
+		return nil, nil, fmt.Errorf("unknown priority %s", priority)
 	}
+}
+
+func applyFile(ctx context.Context, tx pgx.Tx, table string, migration pgm.Migration) error {
+	up, err := os.ReadFile(migration.Up)
+	if err != nil {
+		return err
+	}
+	down, err := os.ReadFile(migration.Down)
+	if err != nil {
+		return err
+	}
+	return db.ApplyMigration(ctx, tx, migration.Name, table, string(up), string(down))
 }

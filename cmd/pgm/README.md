@@ -1,19 +1,21 @@
 # pgm
 
-Утилита для управления миграциями PostgreSQL.
+[Русский](README.ru.md)
 
-Для сборки нужен Go 1.27.5 или новее (см. [go.mod](../../go.mod)).
-Из корня репозитория выполните `go install ./cmd/pgm`.
+Command-line utility for PostgreSQL migrations.
 
-Пример использования:
+Building requires Go 1.27.5 or later (see [go.mod](../../go.mod)).
+Run `go install ./cmd/pgm` from the repository root.
+
+## Examples
 
 ```shell
-# Создаст файлы миграции в директории migrations с названием {ts}_initial.{up/down}.sql.
+# Create {ts}_initial.up.sql and {ts}_initial.down.sql in the migrations directory.
 pgm --command=create --migrationsDir=./migrations --migrationName=initial
 ```
 
 ```shell
-# Применит все миграции из директории migrations к базе данных.
+# Apply new migrations. Conflicting migration names cause an error.
 pgm \
   --command=migrate \
   --migrationsDir=./migrations \
@@ -24,9 +26,8 @@ pgm \
 ```
 
 ```shell
-# Применит все миграции из директории migrations к базе данных.
-# При расхождении имён откатит миграции в БД до последней совпадающей
-# и применит оставшиеся миграции из файлов.
+# Development only: roll back from the first mismatch and apply the remaining files.
+# An empty directory rolls back all migrations.
 pgm \
   --command=migrate \
   --migrationsDir=./migrations \
@@ -34,4 +35,10 @@ pgm \
   --migrationsTable=migrations \
   --connectionString="$PG_CONNECTION_STRING" \
   --priority=fs
+```
+
+```shell
+# Roll back only the last migration using the SQL stored in the database.
+pgm --command=down --migrationsDir=./migrations --migrationsTableSchema=jobs \
+  --connectionString="$PG_CONNECTION_STRING"
 ```

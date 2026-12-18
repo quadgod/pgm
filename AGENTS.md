@@ -1,118 +1,131 @@
-# Руководство для AI-ассистентов
+# Guide for AI assistants
 
-## Описание проекта
+[Русский](AGENTS.ru.md)
 
-Это проект на Go для управления миграциями базы данных PostgreSQL. Проект предоставляет утилиту командной строки `pgm` для создания и выполнения миграций базы данных.
+## Keeping instructions in sync
 
-## Структура проекта
+- `AGENTS.md` is the default English version and `AGENTS.ru.md` is the Russian version. Edits can start in either file.
+- Whenever you add, change, move, or delete text in one file, immediately mirror the change in the other. Include both files in the same commit.
+- If both versions changed independently, reconcile the changes in both directions and retain all compatible instructions. Ask the user to resolve conflicts.
+- Before finishing, compare the sections, lists, and examples in both versions. Keep the meaning and order of instructions aligned. Use identical commands, paths, names, and version numbers.
 
-Проект следует стандартной структуре Go-проектов:
+## Project overview
 
-- `cmd/pgm/` - точка входа приложения, CLI утилита
-- `pkg/pgm/` - основная бизнес-логика пакета:
-  - `cli/` - обработка команд CLI
-  - `db/` - работа с базой данных
-  - `fs/` - работа с файловой системой (миграции)
-- `sandbox/` - тестовое окружение с примерами
-- `scripts/` - вспомогательные скрипты сборки
-- `go.mod`, `go.sum` - управление зависимостями
+This Go project manages PostgreSQL database migrations. The `pgm` command-line utility creates and runs database migrations.
 
-## Технологический стек
+## Project structure
 
-- **Язык**: Go 1.27.5 или новее. CI читает версию из `go.mod`.
-- **База данных**: PostgreSQL через pgx/v5. Тесты и песочница используют `postgres:19.0`.
-- **Тестирование**: testify, testcontainers-go (для PostgreSQL нужен запущенный Docker)
-- **Линтинг**: golangci-lint v2 с поддержкой Go 1.27
+The project follows the standard Go project layout:
+
+- `cmd/pgm/` - application entry point and CLI
+- `pkg/pgm/` - core business logic:
+  - `cli/` - CLI command handling
+  - `db/` - database operations
+  - `fs/` - migration file operations
+- `sandbox/` - test environment with examples
+- `scripts/` - build scripts
+- `go.mod`, `go.sum` - dependency management
+
+## Technology stack
+
+- **Language**: Go 1.27.5 or later. CI reads the version from `go.mod`.
+- **Database**: PostgreSQL via pgx/v5. Tests and the sandbox use `postgres:19.0`.
+- **Testing**: testify, testcontainers-go (PostgreSQL requires a running Docker engine)
+- **Linting**: golangci-lint v2 with Go 1.27 support
 - **Task runner**: Taskfile (https://taskfile.dev/)
 
-## Соглашения о агентах
+## Agent conventions
 
-- **Ответы**: Если я пишу промт на русском языке, то я должен использовать русские символы в ответах.
+- **Responses**: respond to Russian prompts in Russian using Cyrillic characters.
+- **Project language**: use English for code, CLI messages, errors, help text, test data, and executable examples, including commands in Russian documentation.
+- **Translations**: place the Russian translation in a comment above the English text or example. In Go, separate the translation from the English documentation comment with a blank line so `go doc` displays English.
+- **Documentation**: use `README.md` for English and `README.ru.md` for Russian. Update both versions when examples change.
 
-### Стиль кодирования
+### Coding style
 
-- Следуйте стандартному стилю Go (`gofmt`, `goimports`)
-- Используйте `golangci-lint` для проверки кода
-- Именование: camelCase для локальных переменных, PascalCase для экспортируемых
-- Комментарии: документируйте все экспортируемые функции и типы
+- Follow standard Go style (`gofmt`, `goimports`).
+- Use `golangci-lint` to check the code.
+- Use camelCase for local variables and PascalCase for exported names.
+- Document every exported function and type.
 
-### Организация кода
+### Code organization
 
-- Разделяйте бизнес-логику и CLI-интерфейсы
-- Используйте интерфейсы для абстракций
-- Обрабатывайте ошибки явно (не игнорируйте)
-- Используйте контексты для длительных операций
+- Keep business logic separate from CLI interfaces.
+- Use interfaces for abstractions.
+- Handle errors explicitly.
+- Use contexts for long-running operations.
 
-### Тестирование
+### Testing
 
-- Пишите тесты для всех публичных функций
-- Используйте `testcontainers-go` для интеграционных тестов с БД
-- Запускайте тесты: `task test`
-- Покрытие кода должно быть > 80% для критичных частей
+- Write tests for every public function.
+- Use `testcontainers-go` for database integration tests.
+- Run tests with `task test`.
+- Maintain more than 80% coverage for critical code.
 
-## Команды разработки
+## Development commands
 
-### Линтинг
+### Linting
 ```bash
 task lint
 ```
 
-### Тестирование
+### Testing
 ```bash
 task test
 ```
 
-### Сборка
+### Build
 ```bash
 task pgm:build
 ```
 
-## Работа с базой данных
+## Database operations
 
-- Миграции хранятся в директории `sandbox/migrations/`
-- Формат файлов: `<timestamp>_<name>.up.sql` и `<timestamp>_<name>.down.sql`
-- Для `migrate` и `down` явно указывайте схему таблицы миграций, например `--migrationsTableSchema=public`.
-- При обновлении PostgreSQL синхронизируйте образ в `pkg/pgm/cli/migrate_test.go` и `sandbox/migrations/compose.yml`. При смене основной версии перенесите данные песочницы через `pg_upgrade` или выгрузку и восстановление.
+- Sandbox migrations live in `sandbox/migrations/`.
+- File names follow the patterns `<timestamp>_<name>.up.sql` and `<timestamp>_<name>.down.sql`.
+- Explicitly set the migration table schema for `migrate` and `down`, for example `--migrationsTableSchema=public`.
+- When upgrading PostgreSQL, keep the image in `pkg/pgm/cli/migrate_test.go` and `sandbox/migrations/compose.yml` in sync. For major upgrades, migrate sandbox data with `pg_upgrade` or a dump and restore.
+- `task migsbox:demo` uses a separate temporary container with the same image to demonstrate `--priority=fs` rollback without changing the main sandbox's database or files.
 
-## Типичные задачи
+## Common tasks
 
-### Добавление новой функциональности
+### Adding a feature
 
-1. Создайте feature-ветку от `main`
-2. Реализуйте функциональность в соответствующем пакете
-3. Добавьте тесты
-4. Обновите документацию при необходимости
-5. Запустите линтер и тесты
-6. Создайте Pull Request
+1. Create a feature branch from `main`.
+2. Implement the feature in the appropriate package.
+3. Add tests.
+4. Update documentation as needed.
+5. Run the linter and tests.
+6. Create a pull request.
 
-### Исправление багов
+### Fixing bugs
 
-1. Воспроизведите проблему с помощью теста
-2. Исправьте баг
-3. Убедитесь, что тест проходит
-4. Запустите все тесты проекта
+1. Reproduce the problem with a test.
+2. Fix the bug.
+3. Verify that the test passes.
+4. Run the full project test suite.
 
-### Рефакторинг
+### Refactoring
 
-- Сохраняйте обратную совместимость API
-- Обновляйте тесты вместе с кодом
-- Проверяйте, что все команды работают после изменений
+- Preserve API compatibility.
+- Update tests alongside the code.
+- Verify that all commands still work after the changes.
 
-## Зависимости
+## Dependencies
 
-- Управление зависимостями через `go.mod`
-- Обновление с учётом тестов: `go get -u -t ./...`, `go mod tidy` и `go mod verify`
-- После обновления Go проверьте рекомендации `go fix -diff ./...` и обновите требования в документации.
-- Не коммитьте изменения в `go.sum` без обновления зависимостей
+- Manage dependencies through `go.mod`.
+- Update dependencies including tests: `go get -u -t ./...`, `go mod tidy`, and `go mod verify`.
+- After upgrading Go, review `go fix -diff ./...` and update documented requirements.
+- Only commit changes to `go.sum` as part of a dependency update.
 
-## Выпуск версии
+## Releasing a version
 
-1. Укажите версию без `v` в `pkg/pgm/version.go`.
-2. Запустите `task lint`, `task pgm:build` и `task test` с работающим Docker.
-3. Проверьте релизную сборку командой `bash scripts/build-release.sh vX.Y.Z`, подставив нужную версию.
-4. Публикуйте тег `vX.Y.Z` на проверенном коммите. CI сверяет тег с выводом `pgm --version` и собирает архивы из этого коммита.
+1. Set the version without `v` in `pkg/pgm/version.go`.
+2. Run `task lint`, `task pgm:build`, and `task test` with Docker running.
+3. Verify the release build with `bash scripts/build-release.sh vX.Y.Z`, substituting the intended version.
+4. Publish the `vX.Y.Z` tag on the tested commit. CI checks the tag against `pgm --version` and builds archives from that commit.
 
-## Полезные ссылки
+## Useful links
 
 - [Go Best Practices](https://github.com/golang-standards/project-layout)
 - [Effective Go](https://go.dev/doc/effective_go)

@@ -123,27 +123,47 @@ task pgm:build          # Builds pgm for all platforms
 
 #### Commands for sandbox migrations
 
+The sandbox listens on `127.0.0.1:55432` (database `test`, user and password `sandbox`).
+The three migrations create `users`, `projects` (each owned by a user), and `tasks`
+(each assigned to a project). Run these commands from the repository root:
+
 ```bash
-# From project root
-task migsbox:pgstart    # Starts PostgreSQL in Docker for sandbox
-task migsbox:pgstop     # Stops PostgreSQL in Docker
-task migsbox:create -- "migration_name"  # Creates a new migration
-task migsbox:migrate    # Applies all migrations
-task migsbox:down       # Rolls back the last migration
+task migsbox:demo       # Automatic rollback and reapply in a separate database
+task migsbox:pgstart    # Wait for PostgreSQL to accept connections
+task migsbox:migrate    # Apply all pending migrations
+task migsbox:status     # Show tables and migration history
+task migsbox:down       # Drop tasks
+task migsbox:status
+task migsbox:down       # Drop projects
+task migsbox:down       # Drop users
+task migsbox:status     # Only the empty migrations table remains
+task migsbox:migrate    # Recreate all three tables
+task migsbox:pgstop     # Stop PostgreSQL and keep the data directory
 ```
+
+Each `down` drops one table **including its data**. Running `migrate` again recreates
+missing tables without restoring their rows. If all migrations are already applied,
+`migrate` leaves the schema unchanged.
 
 #### Running commands from current directory
 
 If you're inside a directory with a taskfile (e.g., in `sandbox/migrations/`), you can run commands without the prefix:
 
 ```bash
-# When inside sandbox/migrations/
 cd sandbox/migrations/
-task create -- "migration_name"  # Creates a migration
-task migrate                      # Applies migrations
-task down                         # Rolls back migration
-task pgstart                      # Starts PostgreSQL
+task pgstart
+task migrate
+task status
+task down
+task pgstop
 ```
+
+`task migsbox:demo` leaves the main sandbox's files and data untouched. It starts an
+isolated temporary database with the three original migrations, adds
+`create_user_profiles` between `users` and `projects`, and runs `pgm --priority=fs`.
+It prints the commands, PostgreSQL's actual SQL (`DROP TABLE` and `CREATE TABLE`), and
+the tables and history before and after. The temporary database and files are removed
+when it finishes.
 
 #### Referencing root taskfile commands
 
@@ -168,9 +188,11 @@ deps:
 **Sandbox commands (prefix `migsbox:`):**
 - `task migsbox:pgstart` - start PostgreSQL in Docker
 - `task migsbox:pgstop` - stop PostgreSQL in Docker
-- `task migsbox:create -- "name"` - create a new migration
+- `task migsbox:create -- "add_task_due_date"` - create a new migration
 - `task migsbox:migrate` - apply all migrations
+- `task migsbox:status` - show tables and applied migrations
 - `task migsbox:down` - roll back the last migration
+- `task migsbox:demo` - demonstrate automatic rollback in `fs` mode
 
 ### Additional Information
 
@@ -207,7 +229,7 @@ The migrator accepts the following command-line parameters:
 |-----------|----------|---------|-------------|
 | `--command` | Yes | - | Command to execute: `create`, `migrate`, or `down` |
 | `--migrationsDir` | Yes | - | Path to the directory containing migration files |
-| `--migrationName` | For `create` | - | Name of the migration (alphanumeric and `_` only) |
+| `--migrationName` | For `create` | - | Migration name (`A–Z`, `a–z`, `0–9`, and `_` only) |
 | `--migrationsTableSchema` | For `migrate`/`down` | - | Schema name for the migrations table |
 | `--migrationsTable` | For `migrate`/`down` | `migrations` | Name of the migrations table |
 | `--connectionString` | For `migrate`/`down` | `PG_CONNECTION_STRING` env var | PostgreSQL connection string |
@@ -332,7 +354,7 @@ vars:
   MIGRATIONS_SCHEMA: "public"
   MIGRATIONS_TABLE: "migrations"
   DB_DSN:
-    sh: 'echo "${DB_DSN:-postgres://sandbox:sandbox@localhost:5432/sandbox}"'
+    sh: 'echo "${DB_DSN:-postgres://sandbox:sandbox@127.0.0.1:55432/test}"'
   GOLANGCI_LINT_PKG: "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
   GOLANGCI_LINT_VER: "v2.16.0"
   GOLANGCI_LINT_BIN: "{{.BIN_DIR}}/golangci-lint{{.EXE}}"

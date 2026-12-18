@@ -3,78 +3,30 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/quadgod/pgm/pkg/pgm"
 	"github.com/quadgod/pgm/pkg/pgm/db"
 )
 
+// Откатывает последнюю применённую миграцию.
+
+// Down reverts the last applied migration using the SQL stored in the database.
 func Down(ctx context.Context, opts *pgm.MigratorOptions) (*pgm.MigrationResult, error) {
-	pool, err := db.Connect(ctx, opts.ConnectionString)
-	if err != nil {
-		return nil, fmt.Errorf("database connection errors: %w", err)
-	}
-	defer pool.Close()
-
-	err = db.EnsureMigrationsTable(ctx, pool, opts.MigrationsTableSchema, opts.MigrationsTable)
-	if err != nil {
-		return nil, fmt.Errorf("ensure migrations table errors: %w", err)
-	}
-
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		rollbackErr := tx.Rollback(ctx)
-		if !errors.Is(rollbackErr, pgx.ErrTxClosed) {
-			err = errors.Join(err, rollbackErr)
+	var result *pgm.MigrationResult
+	err := withMigrationTx(ctx, opts, func(tx pgx.Tx, table string) error {
+		last, err := db.LastMigration(ctx, tx, table)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errors.New("migrations not found")
 		}
-	}()
-
-	if err := db.LockMigrationsTable(ctx, tx, opts.MigrationsTableNameWithSchema()); err != nil {
-		return nil, err
-	}
-
-	migrations, err := db.GetMigrations(ctx, tx, opts.MigrationsTableNameWithSchema())
+		if err != nil {
+			return err
+		}
+		result, err = db.RevertApplied(ctx, tx, table, last)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	if len(migrations) > 0 {
-		_, err := tx.Exec(ctx, migrations[len(migrations)-1].Down)
-		if err != nil {
-			return nil, err
-		}
-
-		_, err = tx.Exec(ctx, fmt.Sprintf(
-			"DELETE FROM %s WHERE migration_name = $1",
-			opts.MigrationsTableNameWithSchema()),
-			migrations[len(migrations)-1].Name,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		err = tx.Commit(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("commit transaction errors: %w", err)
-		}
-
-		result := pgm.MigrationResult{
-			MigrationName: migrations[len(migrations)-1].Name,
-			Status:        pgm.REVERTED,
-		}
-		return &result, nil
-	} else {
-		err = tx.Commit(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("commit transaction errors: %w", err)
-		}
-	}
-
-	err = errors.New("migrations not found")
-
-	return nil, err
+	return result, nil
 }

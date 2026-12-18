@@ -8,13 +8,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// TableInfo содержит имя таблицы и её схему.
+// Содержит имя таблицы и её схему.
+
+// TableInfo identifies a table by schema and name.
 type TableInfo struct {
 	TableSchema string
 	TableName   string
 }
 
-// Tables получает список таблиц схемы
+// Возвращает таблицы схемы в порядке имён.
+
+// Tables lists tables in a schema ordered by name.
 func Tables(ctx context.Context, pool *pgxpool.Pool, schema string) ([]TableInfo, error) {
 	rows, err := pool.Query(
 		ctx,
@@ -28,7 +32,7 @@ func Tables(ctx context.Context, pool *pgxpool.Pool, schema string) ([]TableInfo
 
 	tables, err := pgx.CollectRows(rows, pgx.RowToStructByName[TableInfo])
 	if err != nil {
-		return nil, fmt.Errorf("collect table names rows error: %v", err)
+		return nil, fmt.Errorf("collect table names rows error: %w", err)
 	}
 
 	return tables, nil

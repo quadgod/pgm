@@ -26,13 +26,16 @@ func createDatabase(ctx context.Context, cfg *pgx.ConnConfig) error {
 
 	_, err = conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{database}.Sanitize())
 	// Другой процесс мог создать базу после нашей попытки подключения.
+	// Another process may have created the database since the connection attempt.
 	if hasSQLState(err, "42P04") {
 		err = nil
 	}
 	return errors.Join(err, conn.Close(ctx))
 }
 
-// Connect подключается к базе и создаёт её, если PostgreSQL сообщает, что она отсутствует.
+// Подключается к базе и создаёт её, если PostgreSQL сообщает, что она отсутствует.
+
+// Connect opens a pool and creates the database if PostgreSQL reports it missing.
 func Connect(ctx context.Context, connectionString string) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.New(ctx, connectionString)
 	if err != nil {

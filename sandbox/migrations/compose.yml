@@ -5,8 +5,13 @@ services:
     environment:
       POSTGRES_USER: "sandbox"
       POSTGRES_PASSWORD: "sandbox"
-      POSTGRES_DB: "sandbox"
+      POSTGRES_DB: "test"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "sandbox", "-d", "test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
     volumes:
       - ./data/postgres:/var/lib/postgresql
     ports:
-      - "5432:5432"
+      - "127.0.0.1:55432:5432"

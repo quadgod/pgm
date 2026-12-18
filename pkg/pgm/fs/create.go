@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -9,54 +10,47 @@ import (
 	"github.com/quadgod/pgm/pkg/pgm"
 )
 
-func touch(fileName string) error {
-	_, err := os.Stat(fileName)
-	if os.IsNotExist(err) {
-		file, err := os.Create(fileName)
+func touch(name string) (created bool, err error) {
+	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	if errors.Is(err, os.ErrExist) {
+		info, err := os.Lstat(name)
 		if err != nil {
-			return err
+			return false, err
 		}
-		defer func(file *os.File) {
-			_ = file.Close()
-		}(file)
-	} else {
-		currentTime := time.Now().Local()
-		err = os.Chtimes(fileName, currentTime, currentTime)
-		if err != nil {
-			return err
+		if !info.Mode().IsRegular() {
+			return false, fmt.Errorf("migration path is not a regular file: %s", name)
 		}
+		now := time.Now()
+		return false, os.Chtimes(name, now, now)
 	}
-
-	return nil
+	if err != nil {
+		return false, err
+	}
+	if err := file.Close(); err != nil {
+		return false, errors.Join(err, os.Remove(name))
+	}
+	return true, nil
 }
 
-// CreateMigration создает файлы up & down миграции
-func CreateMigration(migDir string, migName string) (*pgm.Migration, error) {
-	err := os.MkdirAll(migDir, 0755)
+// Создаёт пару SQL-файлов с общей меткой времени.
+
+// CreateMigration creates up and down SQL files with the same timestamp.
+func CreateMigration(migDir, migName string) (*pgm.Migration, error) {
+	if err := os.MkdirAll(migDir, 0o755); err != nil {
+		return nil, err
+	}
+	name := fmt.Sprintf("%d_%s", time.Now().UnixMilli(), migName)
+	up := path.Join(migDir, name+".up.sql")
+	down := path.Join(migDir, name+".down.sql")
+	created, err := touch(up)
 	if err != nil {
 		return nil, err
 	}
-
-	now := time.Now().UnixMilli()
-	upMigrationFile := path.Join(migDir, fmt.Sprintf("%d_%s.up.sql", now, migName))
-	downMigrationFile := path.Join(migDir, fmt.Sprintf("%d_%s.down.sql", now, migName))
-
-	migration := new(pgm.Migration)
-	migration.Name = fmt.Sprintf("%d_%s", now, migName)
-
-	err = touch(upMigrationFile)
-	if err != nil {
+	if _, err := touch(down); err != nil {
+		if created {
+			err = errors.Join(err, os.Remove(up))
+		}
 		return nil, err
 	}
-
-	migration.Up = upMigrationFile
-
-	err = touch(downMigrationFile)
-	if err != nil {
-		return migration, nil
-	}
-
-	migration.Down = downMigrationFile
-
-	return migration, nil
+	return &pgm.Migration{Name: name, Up: up, Down: down}, nil
 }

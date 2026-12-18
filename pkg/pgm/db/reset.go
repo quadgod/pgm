@@ -9,47 +9,37 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Reset удаляет все миграции из базы данных
-func Reset(
-	ctx context.Context,
-	tx pgx.Tx,
-	migrationsTableNameWithSchema string,
-) ([]string, error) {
-	revertedNames := make([]string, 0)
+// Откатывает все миграции и очищает историю одной командой.
 
-	dbMigrations, err := GetMigrations(ctx, tx, migrationsTableNameWithSchema)
+// Reset reverts all migrations and clears their history with a single DELETE.
+func Reset(ctx context.Context, tx pgx.Tx, table string) ([]string, error) {
+	history, err := GetMigrations(ctx, tx, table)
 	if err != nil {
 		return nil, err
 	}
-
-	if len(dbMigrations) < 1 {
-		return revertedNames, nil
+	if len(history) == 0 {
+		return []string{}, nil
 	}
 
-	for _, dbMigration := range slices.Backward(dbMigrations) {
-		_, err = tx.Exec(ctx, dbMigration.Down)
-		if err != nil {
+	names := make([]string, 0, len(history))
+	for _, migration := range slices.Backward(history) {
+		if err := runDown(ctx, tx, migration); err != nil {
 			return nil, err
 		}
-		revertedNames = append(revertedNames, dbMigration.Name)
+		names = append(names, migration.Name)
 	}
-
-	_, err = tx.Exec(ctx, fmt.Sprintf("DELETE FROM %s;", migrationsTableNameWithSchema))
-	if err != nil {
+	if _, err := tx.Exec(ctx, fmt.Sprintf("DELETE FROM %s", table)); err != nil {
 		return nil, err
 	}
-
-	return revertedNames, err
+	return names, nil
 }
 
-// ResetForTests откатывает все миграции (используется только в тестах)
-func ResetForTests(
-	ctx context.Context,
-	pool *pgxpool.Pool,
-	migrationsTableNameWithSchema string,
-) error {
+// Откатывает все миграции в отдельной тестовой транзакции.
+
+// ResetForTests reverts all migrations in a separate transaction for tests.
+func ResetForTests(ctx context.Context, pool *pgxpool.Pool, table string) error {
 	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
-		_, err := Reset(ctx, tx, migrationsTableNameWithSchema)
+		_, err := Reset(ctx, tx, table)
 		return err
 	})
 }
