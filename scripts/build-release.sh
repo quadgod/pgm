@@ -26,7 +26,8 @@ for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 
     zip -qj "dist/$base.zip" "dist/$binary"
     archives+=("$base.zip")
   else
-    tar -czf "dist/$base.tar.gz" -C dist "$binary"
+    # Keep macOS AppleDouble metadata out of the release archive.
+    COPYFILE_DISABLE=1 tar -czf "dist/$base.tar.gz" -C dist "$binary"
     archives+=("$base.tar.gz")
   fi
   rm "dist/$binary"
