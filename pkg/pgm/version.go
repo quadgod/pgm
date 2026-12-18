@@ -1,3 +1,4 @@
 package pgm
 
-const Version = "1.0.0"
+// Version содержит версию pgm без префикса v.
+const Version = "1.1.0"

@@ -1,10 +1,11 @@
 package fs
 
 import (
-	"github.com/stretchr/testify/assert"
 	"os"
 	"path"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func Test_CreateMigration(t *testing.T) {

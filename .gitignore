@@ -2,4 +2,6 @@
 /.cursor
 bin/
 coverage/
+/dist/
+/SHA256SUMS
 sandbox/*/data

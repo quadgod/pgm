@@ -4,11 +4,11 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/quadgod/pgm/pkg/pgm"
 	"github.com/quadgod/pgm/pkg/pgm/cli"
-	"golang.org/x/exp/slog"
 )
 
 func main() {
@@ -28,14 +28,12 @@ func main() {
 
 	if *showVersion {
 		fmt.Printf("pgm v%s\n", pgm.Version)
-		os.Exit(0)
 		return
 	}
 
 	if err := flags.Validate(); err != nil {
 		logger.Error("arguments validation error", "error", err)
 		os.Exit(1)
-		return
 	}
 
 	opts := flags.ToMigratorOptions()
@@ -47,7 +45,6 @@ func main() {
 		if err != nil {
 			logger.Error("create migration error", "error", err)
 			os.Exit(1)
-			return
 		}
 
 		logger.Info("migration files created", "up", mig.Up, "down", mig.Down)
@@ -56,7 +53,6 @@ func main() {
 		if err != nil {
 			logger.Error("error occurs during migrate command execution", "error", err)
 			os.Exit(1)
-			return
 		}
 
 		for _, r := range res {
@@ -67,7 +63,6 @@ func main() {
 		if err != nil {
 			logger.Error("error occurs during down command execution", "error", err)
 			os.Exit(1)
-			return
 		}
 
 		logger.Info(res.MigrationName, "status", res.Status)

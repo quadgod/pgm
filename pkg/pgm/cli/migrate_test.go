@@ -1,13 +1,10 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"testing"
-	"time"
 
 	"github.com/quadgod/pgm/pkg/pgm"
 	"github.com/quadgod/pgm/pkg/pgm/db"
@@ -15,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
-	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 func genUpSql(table string) string {
@@ -53,29 +49,16 @@ func genMigration(migrationsDir string, migrationName string, tableName string) 
 }
 
 func Test_Migrate(t *testing.T) {
-	ctx := context.Background()
-	migrationsDir := path.Join(t.TempDir(), "/pgmigrator_migrate_test")
+	ctx := t.Context()
 
 	postgresContainer, err := postgres.Run(ctx,
 		"postgres:18",
 		postgres.WithDatabase("test_db"),
 		postgres.WithUsername("user"),
 		postgres.WithPassword("password"),
-		testcontainers.WithWaitStrategy(
-			wait.ForLog("database system is ready to accept connections").
-				WithOccurrence(2).
-				WithStartupTimeout(5*time.Second)),
+		postgres.BasicWaitStrategies(),
 	)
-
-	t.Cleanup(func() {
-		if err := postgresContainer.Terminate(ctx); err != nil {
-			t.Errorf("failed to terminate container: %s", err)
-		}
-		if err := os.RemoveAll(migrationsDir); err != nil {
-			t.Errorf("failed to remove migrations dir: %s", err)
-		}
-	})
-
+	testcontainers.CleanupContainer(t, postgresContainer)
 	if err != nil {
 		t.Fatalf("failed to start container: %s", err)
 	}
@@ -83,7 +66,7 @@ func Test_Migrate(t *testing.T) {
 	connStr, err := postgresContainer.ConnectionString(ctx, "sslmode=disable")
 
 	if err != nil {
-		t.Fatalf("unable to build connection string")
+		t.Fatalf("unable to build connection string: %v", err)
 	}
 
 	t.Run("should apply 2 migrations", func(t *testing.T) {
@@ -93,9 +76,9 @@ func Test_Migrate(t *testing.T) {
 		opts.Priority = pgm.DB
 		opts.MigrationsTableSchema = "detmir_jobs"
 		opts.MigrationsTable = "migrations"
-		opts.MigrationsDir = migrationsDir
+		opts.MigrationsDir = t.TempDir()
 
-		_, err = genMigration(opts.MigrationsDir, "first_migration", "table1")
+		_, err := genMigration(opts.MigrationsDir, "first_migration", "table1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,11 +131,6 @@ func Test_Migrate(t *testing.T) {
 				assert.Len(t, testSchemaTablesAfterReset, 0)
 			}
 		}
-
-		err = os.RemoveAll(migrationsDir)
-		if !assert.Nil(t, err) {
-			t.FailNow()
-		}
 	})
 
 	t.Run("should test fs priority", func(t *testing.T) {
@@ -162,9 +140,9 @@ func Test_Migrate(t *testing.T) {
 		opts.Priority = pgm.FS
 		opts.MigrationsTableSchema = "detmir_jobs"
 		opts.MigrationsTable = "migrations"
-		opts.MigrationsDir = migrationsDir
+		opts.MigrationsDir = t.TempDir()
 
-		_, err = genMigration(opts.MigrationsDir, "first_migration", "table1")
+		_, err := genMigration(opts.MigrationsDir, "first_migration", "table1")
 		if !assert.Nil(t, err) {
 			t.FailNow()
 		}
@@ -236,11 +214,6 @@ func Test_Migrate(t *testing.T) {
 			if assert.Nil(t, err) {
 				assert.Len(t, testSchemaTablesAfterReset, 0)
 			}
-		}
-
-		err = os.RemoveAll(migrationsDir)
-		if !assert.Nil(t, err) {
-			t.FailNow()
 		}
 	})
 }

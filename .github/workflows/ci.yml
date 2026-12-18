@@ -3,261 +3,70 @@ name: CI
 on:
   push:
     branches: [main, develop]
-    tags:
-      - "v*" # Also trigger on version tags
+    tags: ["v*"]
   pull_request:
     branches: [main, develop]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   lint:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.25.5"
-
-      - name: Add GOPATH/bin to PATH
-        run: echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
-
-      - name: Cache Go modules
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-
-
-      - name: Download dependencies
-        run: go mod download
-
-      - name: Run go fmt
+          go-version-file: go.mod
+      - name: Check dependencies and formatting
         run: |
+          go mod tidy -diff
+          go mod verify
           go fmt ./...
-          if [ -n "$(git diff --name-only)" ]; then
-            echo "Code is not formatted. Please run 'go fmt ./...'"
-            git diff
-            exit 1
-          fi
-
-      - name: Run go vet
-        run: go vet ./...
-
-      - name: Install golangci-lint
-        run: |
-          go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
-          golangci-lint --version
-
+          git diff --exit-code
+      - run: go vet ./...
       - name: Run golangci-lint
-        run: golangci-lint run --verbose --timeout=5m
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+          golangci-lint run --timeout=5m
 
   test:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          go-version: "1.25.5"
-
-      - name: Cache Go modules
-        uses: actions/cache@v4
+          go-version-file: go.mod
+      - name: Run tests with PostgreSQL and collect coverage
+        run: go test -v -count=1 -covermode=atomic -coverprofile=coverage.txt ./...
+      - uses: codecov/codecov-action@v7
         with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-
-
-      - name: Download dependencies
-        run: go mod download
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Run tests
-        run: go test ./... -v
-
-      - name: Generate test coverage
-        run: |
-          mkdir -p coverage
-          go test ./... -coverprofile=coverage/coverage.txt -covermode=atomic -v
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
-        with:
-          file: ./coverage/coverage.txt
+          files: ./coverage.txt
           flags: unittests
-          name: codecov-umbrella
-          fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
 
-  update-version:
+  release:
     needs: [lint, test]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: write
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Get tag
-        id: tag
-        run: |
-          TAG=${GITHUB_REF#refs/tags/}
-          VERSION=${TAG#v}
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-
-      - name: Commit and push changes
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout main
-          VERSION=${{ steps.tag.outputs.version }}
-          sed -i "s/^const Version = \".*\"/const Version = \"$VERSION\"/" pkg/pgm/version.go
-          git add pkg/pgm/version.go
-          git commit -m "chore: update version to $VERSION"
-          git push origin main
-          git tag -f ${{ steps.tag.outputs.tag }}
-          git push -f origin ${{ steps.tag.outputs.tag }}
-
-  release:
-    needs: [lint, test, update-version] # Ensure release only runs after lint and test pass
-    if: startsWith(github.ref, 'refs/tags/v') # Only run on tag pushes
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+          go-version-file: go.mod
+      - name: Check version and build release archives
+        run: bash scripts/build-release.sh "$GITHUB_REF_NAME"
+      - name: Publish release
+        uses: softprops/action-gh-release@v3
         with:
-          fetch-depth: 0
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.25.5"
-          cache: true
-
-      - name: Get tag
-        id: tag
-        run: |
-          TAG=${GITHUB_REF#refs/tags/}
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-
-      - name: Build binaries
-        id: build
-        run: |
-          # Define the platforms to build for
-          PLATFORMS=(
-            "linux/amd64"
-            "linux/arm64"
-            "darwin/amd64"
-            "darwin/arm64"
-            "windows/amd64"
-            "windows/arm64"
-          )
-
-          BINARY_NAME="pgm"
-          VERSION=${{ steps.tag.outputs.tag }}
-
-          # Create dist directory
-          mkdir -p dist
-
-          # Build for each platform
-          for platform in "${PLATFORMS[@]}"; do
-            GOOS=$(echo $platform | cut -d'/' -f1)
-            GOARCH=$(echo $platform | cut -d'/' -f2)
-
-            echo "Building for $GOOS/$GOARCH..."
-
-            # Set binary name with extension for Windows
-            if [ "$GOOS" = "windows" ]; then
-              BIN_NAME="${BINARY_NAME}_${VERSION}_${GOOS}_${GOARCH}.exe"
-            else
-              BIN_NAME="${BINARY_NAME}_${VERSION}_${GOOS}_${GOARCH}"
-            fi
-
-            # Build the binary
-            env GOOS=$GOOS GOARCH=$GOARCH CGO_ENABLED=0 go build \
-              -ldflags="-s -w -X github.com/quadgod/pgm/pkg/pgm.Version=${VERSION}" \
-              -o "dist/$BIN_NAME" ./cmd/pgm
-
-            # Create archive
-            if [ "$GOOS" = "windows" ]; then
-              zip "dist/${BINARY_NAME}_${VERSION}_${GOOS}_${GOARCH}.zip" "dist/$BIN_NAME"
-              rm "dist/$BIN_NAME"
-            else
-              tar -czf "dist/${BINARY_NAME}_${VERSION}_${GOOS}_${GOARCH}.tar.gz" -C dist "$BIN_NAME"
-              rm "dist/$BIN_NAME"
-            fi
-          done
-
-          # Calculate checksums
-          cd dist
-          sha256sum * > ../SHA256SUMS
-          cd ..
-
-      - name: Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.tag.outputs.tag }}
-          name: pgm ${{ steps.tag.outputs.tag }}
-          draft: false
-          prerelease: false
+          name: pgm ${{ github.ref_name }}
+          generate_release_notes: true
           body: |
-            ## Changes
-
-            <!-- Add release notes here -->
-
-            ## Checksums
-            ```
-            $(cat SHA256SUMS)
-            ```
-
-            ## Installation
-
-            ### Using curl (Linux/macOS)
-            ```bash
-            # Download and extract the binary for your OS
-            # For example, for Linux AMD64:
-            curl -L https://github.com/quadgod/pgm/releases/download/${{ steps.tag.outputs.tag }}/pgm_${{ steps.tag.outputs.tag }}_linux_amd64.tar.gz -o pgm.tar.gz
-            tar -xzf pgm.tar.gz
-            chmod +x pgm
-            # Move to a directory in your PATH
-            sudo mv pgm /usr/local/bin/pgm
-            ```
-
-            ### Using curl (Windows)
-            ```powershell
-            # Download and extract the binary for Windows AMD64
-            Invoke-WebRequest -Uri "https://github.com/quadgod/pgm/releases/download/${{ steps.tag.outputs.tag }}/pgm_${{ steps.tag.outputs.tag }}_windows_amd64.zip" -OutFile "pgm.zip"
-            Expand-Archive -Path "pgm.zip" -DestinationPath "."
-            # Add pgm.exe to your PATH or move it to a directory in your PATH
-            ```
-
-            ### From source
-            ```bash
-            go install github.com/quadgod/pgm/cmd/pgm@${{ steps.tag.outputs.tag }}
-            ```
+            Install from source with `go install github.com/quadgod/pgm/cmd/pgm@${{ github.ref_name }}`.
+            To verify a binary archive, download SHA256SUMS alongside it.
           files: |
             dist/*
             SHA256SUMS
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          fail_on_unmatched_files: true

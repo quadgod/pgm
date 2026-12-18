@@ -1,6 +1,9 @@
 # pgm
 
-Утилита для управления миграциями postgres sql
+Утилита для управления миграциями PostgreSQL.
+
+Для сборки нужен Go 1.27.5 или новее (см. [go.mod](../../go.mod)).
+Из корня репозитория выполните `go install ./cmd/pgm`.
 
 Пример использования:
 
@@ -11,24 +14,24 @@ pgm --command=create --migrationsDir=./migrations --migrationName=initial
 
 ```shell
 # Применит все миграции из директории migrations к базе данных.
-pgm |
-  --command=migrate |
-  --migrationsDir=./migrations |
-  --migrationsTableSchema=jobs |
-  --migrationsTable=migrations |
-  --connectionString="..." |
+pgm \
+  --command=migrate \
+  --migrationsDir=./migrations \
+  --migrationsTableSchema=jobs \
+  --migrationsTable=migrations \
+  --connectionString="$PG_CONNECTION_STRING" \
   --priority=db
 ```
 
 ```shell
 # Применит все миграции из директории migrations к базе данных.
-# Если будут найдены несоответвия с файлами - то все применненные миграции к базе
-# будут отменены до момента не соответсвия, а потом будут применены миграции из файлов.
-pgm |
-  --command=migrate |
-  --migrationsDir=./migrations |
-  --migrationsTableSchema=jobs |
-  --migrationsTable=migrations |
-  --connectionString="..." |
+# При расхождении имён откатит миграции в БД до последней совпадающей
+# и применит оставшиеся миграции из файлов.
+pgm \
+  --command=migrate \
+  --migrationsDir=./migrations \
+  --migrationsTableSchema=jobs \
+  --migrationsTable=migrations \
+  --connectionString="$PG_CONNECTION_STRING" \
   --priority=fs
 ```

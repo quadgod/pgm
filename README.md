@@ -24,6 +24,8 @@ Extract the archive and place the binary in your PATH.
 
 ### From Source
 
+Building pgm requires Go 1.27.5 or later (see [go.mod](go.mod)).
+
 ```bash
 go install github.com/quadgod/pgm/cmd/pgm@latest
 ```
@@ -73,8 +75,9 @@ On dev environments, the following situations often arise:
 
 ## Dependencies
 
-- `brew install go` (min version golang 1.25.5)
-- `brew install golangci-lint`
+- Go 1.27.5 or later: `brew install go`
+- golangci-lint v2 with Go 1.27 support: `brew install golangci-lint`
+- A running Docker engine for the PostgreSQL integration tests
 - Command management via [Taskfile](https://taskfile.dev/):
   - Install on macOS: `brew install go-task`
   - Install on Windows: `choco install go-task`
@@ -321,8 +324,8 @@ vars:
   MIGRATIONS_TABLE: "migrations"
   DB_DSN:
     sh: 'echo "${DB_DSN:-postgres://sandbox:sandbox@localhost:5432/sandbox}"'
-  GOLANGCI_LINT_PKG: "github.com/golangci/golangci-lint/cmd/golangci-lint"
-  GOLANGCI_LINT_VER: "latest"
+  GOLANGCI_LINT_PKG: "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
+  GOLANGCI_LINT_VER: "v2.16.0"
   GOLANGCI_LINT_BIN: "{{.BIN_DIR}}/golangci-lint{{.EXE}}"
 
 tasks:

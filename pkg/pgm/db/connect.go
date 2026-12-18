@@ -3,9 +3,10 @@ package db
 import (
 	"context"
 	"fmt"
+	"regexp"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"regexp"
 )
 
 func getDatabaseNameFromConnectionString(connectionString string) (string, error) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -26,12 +27,12 @@ func Reset(
 		return revertedNames, nil
 	}
 
-	for i := len(dbMigrations) - 1; i >= 0; i-- {
-		_, err = tx.Exec(ctx, dbMigrations[i].Down)
+	for _, dbMigration := range slices.Backward(dbMigrations) {
+		_, err = tx.Exec(ctx, dbMigration.Down)
 		if err != nil {
 			return nil, err
 		}
-		revertedNames = append(revertedNames, dbMigrations[i].Name)
+		revertedNames = append(revertedNames, dbMigration.Name)
 	}
 
 	_, err = tx.Exec(ctx, fmt.Sprintf("DELETE FROM %s;", migrationsTableNameWithSchema))
@@ -68,8 +69,8 @@ func ResetForTests(
 		return nil
 	}
 
-	for i := len(dbMigrations) - 1; i >= 0; i-- {
-		_, err = tx.Exec(ctx, dbMigrations[i].Down)
+	for _, dbMigration := range slices.Backward(dbMigrations) {
+		_, err = tx.Exec(ctx, dbMigration.Down)
 		if err != nil {
 			return err
 		}

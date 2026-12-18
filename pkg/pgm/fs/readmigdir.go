@@ -5,48 +5,37 @@ import (
 	"os"
 	"path"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/quadgod/pgm/pkg/pgm"
 )
 
-// group группирует отсортированные sql файлы в up & down пары
+var migrationFilename = regexp.MustCompile(`^[a-zA-Z0-9_.]+$`)
+
+// group объединяет отсортированные SQL-файлы в пары up и down.
 func group(sortedFiles []string, migDir string) ([]pgm.Migration, error) {
-	migrations := make([]pgm.Migration, 0)
+	migrations := make([]pgm.Migration, 0, len(sortedFiles)/2)
 
-	if len(sortedFiles) == 0 {
-		return migrations, nil
-	}
-
-	for i := 0; i < len(sortedFiles); i += 2 {
-		if strings.HasSuffix(sortedFiles[i], ".up.sql") {
-			return nil, fmt.Errorf("not found down migration for \"%s\" migration", sortedFiles[i])
+	for pair := range slices.Chunk(sortedFiles, 2) {
+		if strings.HasSuffix(pair[0], ".up.sql") {
+			return nil, fmt.Errorf("not found down migration for \"%s\" migration", pair[0])
 		}
 
-		downName, found := strings.CutSuffix(sortedFiles[i], ".down.sql")
+		downName, found := strings.CutSuffix(pair[0], ".down.sql")
 		if !found {
-			return nil, fmt.Errorf("invalid migration filename \"%s\"", sortedFiles[i])
+			return nil, fmt.Errorf("invalid migration filename \"%s\"", pair[0])
 		}
 
-		if i+1 >= len(sortedFiles) {
-			return nil, fmt.Errorf("not found up migration for \"%s\" migration", sortedFiles[i])
+		if len(pair) < 2 || pair[1] != downName+".up.sql" {
+			return nil, fmt.Errorf("not found up migration for \"%s\" migration", pair[0])
 		}
 
-		upName, found := strings.CutSuffix(sortedFiles[i+1], ".up.sql")
-		if !found {
-			return nil, fmt.Errorf("not found up migration for \"%s\" migration", sortedFiles[i])
-		}
-
-		if downName != upName {
-			return nil, fmt.Errorf("not found up migration for \"%s\" migration", sortedFiles[i])
-		}
-
-		migration := new(pgm.Migration)
-		migration.Name = downName
-		migration.Down = path.Join(migDir, sortedFiles[i])
-		migration.Up = path.Join(migDir, sortedFiles[i+1])
-		migrations = append(migrations, *migration)
+		migrations = append(migrations, pgm.Migration{
+			Name: downName,
+			Down: path.Join(migDir, pair[0]),
+			Up:   path.Join(migDir, pair[1]),
+		})
 	}
 
 	return migrations, nil
@@ -54,11 +43,10 @@ func group(sortedFiles []string, migDir string) ([]pgm.Migration, error) {
 
 // ReadMigrationsDir читает список миграций из директории
 func ReadMigrationsDir(migDir string) ([]pgm.Migration, error) {
-	if _, err := os.Stat(migDir); os.IsNotExist(err) {
+	dirEntries, err := os.ReadDir(migDir)
+	if os.IsNotExist(err) {
 		return nil, fmt.Errorf("migrations directory does not exist: %w", err)
 	}
-
-	dirEntries, err := os.ReadDir(migDir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read migrations directory %q: %w", migDir, err)
 	}
@@ -73,27 +61,13 @@ func ReadMigrationsDir(migDir string) ([]pgm.Migration, error) {
 			continue
 		}
 
-		filenameRegexp, err := regexp.Compile(`^[a-zA-Z0-9_.]+$`)
-		if err != nil {
-			return nil, err
-		}
-
-		match := filenameRegexp.MatchString(f.Name())
-		if !match {
+		if !migrationFilename.MatchString(f.Name()) {
 			return nil, fmt.Errorf("invalid migration file name found \"%s\"", f.Name())
 		}
 
 		fNames = append(fNames, f.Name())
 	}
 
-	if len(fNames) != 0 {
-		sort.Strings(fNames)
-	}
-
-	migrations, err := group(fNames, migDir)
-	if err != nil {
-		return nil, err
-	}
-
-	return migrations, nil
+	// os.ReadDir уже сортирует записи по имени.
+	return group(fNames, migDir)
 }

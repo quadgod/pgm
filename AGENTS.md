@@ -19,10 +19,10 @@
 
 ## Технологический стек
 
-- **Язык**: Go 1.25.5+
+- **Язык**: Go 1.27.5 или новее. CI читает версию из `go.mod`.
 - **База данных**: PostgreSQL (через pgx/v5)
-- **Тестирование**: testify, testcontainers-go
-- **Линтинг**: golangci-lint
+- **Тестирование**: testify, testcontainers-go (для PostgreSQL нужен запущенный Docker)
+- **Линтинг**: golangci-lint v2 с поддержкой Go 1.27
 - **Task runner**: Taskfile (https://taskfile.dev/)
 
 ## Соглашения о агентах
@@ -71,7 +71,7 @@ task pgm:build
 
 - Миграции хранятся в директории `sandbox/migrations/`
 - Формат файлов: `<timestamp>_<name>.up.sql` и `<timestamp>_<name>.down.sql`
-- Таблица миграций отслеживается в схеме `public` (по умолчанию)
+- Для `migrate` и `down` явно указывайте схему таблицы миграций, например `--migrationsTableSchema=public`.
 
 ## Типичные задачи
 
@@ -100,8 +100,16 @@ task pgm:build
 ## Зависимости
 
 - Управление зависимостями через `go.mod`
-- Обновление: `go get -u ./...` и `go mod tidy`
+- Обновление с учётом тестов: `go get -u -t ./...`, `go mod tidy` и `go mod verify`
+- После обновления Go проверьте рекомендации `go fix -diff ./...` и обновите требования в документации.
 - Не коммитьте изменения в `go.sum` без обновления зависимостей
+
+## Выпуск версии
+
+1. Укажите версию без `v` в `pkg/pgm/version.go`.
+2. Запустите `task lint`, `task pgm:build` и `task test` с работающим Docker.
+3. Проверьте релизную сборку командой `bash scripts/build-release.sh vX.Y.Z`, подставив нужную версию.
+4. Публикуйте тег `vX.Y.Z` на проверенном коммите. CI сверяет тег с выводом `pgm --version` и собирает архивы из этого коммита.
 
 ## Полезные ссылки
 

@@ -24,6 +24,8 @@
 
 ### Из исходного кода
 
+Для сборки pgm нужен Go 1.27.5 или новее (см. [go.mod](go.mod)).
+
 ```bash
 go install github.com/quadgod/pgm/cmd/pgm@latest
 ```
@@ -73,8 +75,9 @@ go install github.com/quadgod/pgm/cmd/pgm@latest
 
 ## Зависимости
 
-- `brew install go` (min version golang 1.25.5)
-- `brew install golangci-lint`
+- Go 1.27.5 или новее: `brew install go`
+- golangci-lint v2 с поддержкой Go 1.27: `brew install golangci-lint`
+- Запущенный Docker для интеграционных тестов с PostgreSQL
 - Управление командами через [Taskfile](https://taskfile.dev/):
   - install on macos `brew install go-task`
   - install on windows `choco install go-task`
@@ -321,8 +324,8 @@ vars:
   MIGRATIONS_TABLE: "migrations"
   DB_DSN:
     sh: 'echo "${DB_DSN:-postgres://sandbox:sandbox@localhost:5432/sandbox}"'
-  GOLANGCI_LINT_PKG: "github.com/golangci/golangci-lint/cmd/golangci-lint"
-  GOLANGCI_LINT_VER: "latest"
+  GOLANGCI_LINT_PKG: "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
+  GOLANGCI_LINT_VER: "v2.16.0"
   GOLANGCI_LINT_BIN: "{{.BIN_DIR}}/golangci-lint{{.EXE}}"
 
 tasks:

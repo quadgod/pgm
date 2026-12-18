@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/quadgod/pgm/pkg/pgm"
@@ -48,8 +49,8 @@ func RevertMigrations(
 ) ([]pgm.MigrationResult, error) {
 	results := make([]pgm.MigrationResult, 0)
 
-	for i := len(migNames) - 1; i >= 0; i-- {
-		result, err := RevertMigration(ctx, tx, migTbl, migNames[i])
+	for _, migName := range slices.Backward(migNames) {
+		result, err := RevertMigration(ctx, tx, migTbl, migName)
 		if err != nil {
 			return nil, err
 		}
