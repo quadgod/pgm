@@ -20,7 +20,7 @@
 ## Технологический стек
 
 - **Язык**: Go 1.27.5 или новее. CI читает версию из `go.mod`.
-- **База данных**: PostgreSQL (через pgx/v5)
+- **База данных**: PostgreSQL через pgx/v5. Тесты и песочница используют `postgres:19.0`.
 - **Тестирование**: testify, testcontainers-go (для PostgreSQL нужен запущенный Docker)
 - **Линтинг**: golangci-lint v2 с поддержкой Go 1.27
 - **Task runner**: Taskfile (https://taskfile.dev/)
@@ -72,6 +72,7 @@ task pgm:build
 - Миграции хранятся в директории `sandbox/migrations/`
 - Формат файлов: `<timestamp>_<name>.up.sql` и `<timestamp>_<name>.down.sql`
 - Для `migrate` и `down` явно указывайте схему таблицы миграций, например `--migrationsTableSchema=public`.
+- При обновлении PostgreSQL синхронизируйте образ в `pkg/pgm/cli/migrate_test.go` и `sandbox/migrations/compose.yml`. При смене основной версии перенесите данные песочницы через `pg_upgrade` или выгрузку и восстановление.
 
 ## Типичные задачи
 

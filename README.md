@@ -97,6 +97,11 @@ On dev environments, the following situations often arise:
 
 ## Working with Taskfile
 
+Integration tests start a disposable `postgres:19.0` container. The sandbox uses the same
+image and persists data in `sandbox/migrations/data/postgres`. PostgreSQL 19 uses its
+own data directory. To keep an existing PostgreSQL 18 database, dump it before switching
+images and restore it into PostgreSQL 19, or use `pg_upgrade`.
+
 The project uses [Taskfile](https://taskfile.dev/) for command management. The root `taskfile.yml` includes nested taskfiles from other project directories via the `includes` mechanism.
 
 ### Taskfile Structure in the Project
@@ -181,6 +186,10 @@ For more information about Taskfile: https://taskfile.dev/
 ## Running the Migrator
 
 The `pgm` utility provides a command-line interface for managing PostgreSQL migrations. Below is a detailed description of how to use it and its parameters.
+
+If the target database does not exist, `pgm` connects to the `postgres` database
+to create it. This requires `CONNECT` on `postgres` and the `CREATEDB` role attribute.
+Existing databases do not require these additional permissions.
 
 ### Installation
 

@@ -19,22 +19,9 @@ func GetMigrations(ctx context.Context, tx pgx.Tx, migTbl string) ([]pgm.Migrati
 		return nil, err
 	}
 
-	defer rows.Close()
-
-	dbMigrations := make([]pgm.Migration, 0)
-
-	for rows.Next() {
-		dbMigration := pgm.Migration{Up: ""}
-		err = rows.Scan(&dbMigration.Name, &dbMigration.Down)
-		if err != nil {
-			return nil, err
-		}
-		dbMigrations = append(dbMigrations, dbMigration)
-	}
-
-	if rows.Err() != nil {
-		return nil, err
-	}
-
-	return dbMigrations, nil
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (pgm.Migration, error) {
+		var migration pgm.Migration
+		err := row.Scan(&migration.Name, &migration.Down)
+		return migration, err
+	})
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// TableInfo содержит имя таблицы и её схему.
 type TableInfo struct {
 	TableSchema string
 	TableName   string
@@ -17,7 +18,7 @@ type TableInfo struct {
 func Tables(ctx context.Context, pool *pgxpool.Pool, schema string) ([]TableInfo, error) {
 	rows, err := pool.Query(
 		ctx,
-		`SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema = $1`,
+		`SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema = $1 ORDER BY table_name`,
 		schema,
 	)
 

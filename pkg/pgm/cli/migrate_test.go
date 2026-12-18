@@ -3,13 +3,14 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"testing"
 
 	"github.com/quadgod/pgm/pkg/pgm"
 	"github.com/quadgod/pgm/pkg/pgm/db"
-	"github.com/quadgod/pgm/pkg/pgm/fs"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
@@ -29,7 +30,10 @@ func genDownSql(table string) string {
 }
 
 func genMigration(migrationsDir string, migrationName string, tableName string) (*pgm.Migration, error) {
-	migration, err := fs.CreateMigration(migrationsDir, migrationName)
+	migration, err := CreateMigrationFile(&pgm.MigratorOptions{
+		MigrationsDir: migrationsDir,
+		MigrationName: migrationName,
+	})
 
 	if err != nil {
 		return nil, err
@@ -52,7 +56,7 @@ func Test_Migrate(t *testing.T) {
 	ctx := t.Context()
 
 	postgresContainer, err := postgres.Run(ctx,
-		"postgres:18",
+		"postgres:19.0",
 		postgres.WithDatabase("test_db"),
 		postgres.WithUsername("user"),
 		postgres.WithPassword("password"),
@@ -68,6 +72,86 @@ func Test_Migrate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unable to build connection string: %v", err)
 	}
+
+	t.Run("create a missing database and roll back the last migration", func(t *testing.T) {
+		ctx := t.Context()
+		dsn, err := url.Parse(connStr)
+		require.NoError(t, err)
+		dsn.Path = "/pgm-new-db"
+		opts := &pgm.MigratorOptions{
+			ConnectionString:      dsn.String(),
+			Priority:              pgm.DB,
+			MigrationsDir:         t.TempDir(),
+			MigrationsTableSchema: "public",
+			MigrationsTable:       "migrations",
+		}
+		migration, err := genMigration(opts.MigrationsDir, "initial", "example")
+		require.NoError(t, err)
+		applied, err := Migrate(ctx, opts)
+		require.NoError(t, err)
+		require.Len(t, applied, 1)
+
+		reverted, err := Down(ctx, opts)
+		require.NoError(t, err)
+		require.Equal(t, &pgm.MigrationResult{MigrationName: migration.Name, Status: pgm.REVERTED}, reverted)
+		pool, err := db.Connect(ctx, opts.ConnectionString)
+		require.NoError(t, err)
+		defer pool.Close()
+		tables, err := db.Tables(ctx, pool, "test")
+		require.NoError(t, err)
+		require.Empty(t, tables)
+
+		_, err = Down(ctx, opts)
+		require.EqualError(t, err, "migrations not found")
+	})
+
+	t.Run("rollback on SQL error and reset from an empty directory", func(t *testing.T) {
+		ctx := t.Context()
+		flags := pgm.Flags{
+			Command:               "migrate",
+			ConnectionString:      connStr,
+			Priority:              "db",
+			MigrationsDir:         t.TempDir(),
+			MigrationsTableSchema: "rollback_test",
+			MigrationsTable:       "migrations",
+		}
+		require.NoError(t, flags.Validate())
+		opts := flags.ToMigratorOptions()
+		first, err := genMigration(opts.MigrationsDir, "first", "example")
+		require.NoError(t, err)
+		second, err := genMigration(opts.MigrationsDir, "second", "example")
+		require.NoError(t, err)
+		_, err = Migrate(ctx, &opts)
+		require.ErrorContains(t, err, "42P07") // duplicate_table
+
+		pool, err := db.Connect(ctx, connStr)
+		require.NoError(t, err)
+		defer pool.Close()
+		tables, err := db.Tables(ctx, pool, "test")
+		require.NoError(t, err)
+		require.Empty(t, tables)
+
+		require.NoError(t, os.Remove(second.Up))
+		require.NoError(t, os.Remove(second.Down))
+		applied, err := Migrate(ctx, &opts)
+		require.NoError(t, err)
+		require.Equal(t, []pgm.MigrationResult{{MigrationName: first.Name, Status: pgm.APPLIED}}, applied)
+
+		opts.MigrationsDir = t.TempDir()
+		_, err = genMigration(opts.MigrationsDir, "different", "other")
+		require.NoError(t, err)
+		_, err = Migrate(ctx, &opts)
+		require.ErrorContains(t, err, "migrations are not the same")
+
+		opts.MigrationsDir = t.TempDir()
+		opts.Priority = pgm.FS
+		reverted, err := Migrate(ctx, &opts)
+		require.NoError(t, err)
+		require.Equal(t, []pgm.MigrationResult{{MigrationName: first.Name, Status: pgm.REVERTED}}, reverted)
+		reverted, err = Migrate(ctx, &opts)
+		require.NoError(t, err)
+		require.Empty(t, reverted)
+	})
 
 	t.Run("should apply 2 migrations", func(t *testing.T) {
 		opts := new(pgm.MigratorOptions)

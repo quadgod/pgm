@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -49,42 +48,8 @@ func ResetForTests(
 	pool *pgxpool.Pool,
 	migrationsTableNameWithSchema string,
 ) error {
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
+	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
+		_, err := Reset(ctx, tx, migrationsTableNameWithSchema)
 		return err
-	}
-	defer func() {
-		rollbackErr := tx.Rollback(ctx)
-		if !errors.Is(rollbackErr, pgx.ErrTxClosed) {
-			err = errors.Join(err, rollbackErr)
-		}
-	}()
-
-	dbMigrations, err := GetMigrations(ctx, tx, migrationsTableNameWithSchema)
-	if err != nil {
-		return err
-	}
-
-	if len(dbMigrations) < 1 {
-		return nil
-	}
-
-	for _, dbMigration := range slices.Backward(dbMigrations) {
-		_, err = tx.Exec(ctx, dbMigration.Down)
-		if err != nil {
-			return err
-		}
-	}
-
-	_, err = tx.Exec(ctx, fmt.Sprintf("DELETE FROM %s;", migrationsTableNameWithSchema))
-	if err != nil {
-		return err
-	}
-
-	err = tx.Commit(ctx)
-	if err != nil {
-		return err
-	}
-
-	return err
+	})
 }
